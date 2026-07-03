@@ -68,7 +68,7 @@ if [ "$PCAP_COUNT" -gt 0 ]; then
     sleep 2
 
     # tcpreplay 回放
-    docker compose exec -T replay timeout 10 tcpreplay --intf=eth0 --pps=100 "$TEST_PCAP" 2>&1 || true
+    docker compose exec -T replay timeout 10 tcpreplay --intf1=eth0 --pps=100 "$TEST_PCAP" 2>&1 || true
 
     wait $TSHARK_PID 2>/dev/null || true
     echo "回放测试完成。"
