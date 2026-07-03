@@ -1,14 +1,13 @@
 filename,source_url,type,category,flows,packets,size_mb,sha256,download_date,notes
-# 挖矿流量 PCAP (来自 ET-BERT 项目 valid/external_valid/)
-BEAM.pcap,local:mining-pool-detection/valid/external_valid/BEAM.pcap,pcap,mining,,, , ,,BEAM 矿池流量
-CFX.pcap,local:mining-pool-detection/valid/external_valid/CFX.pcap,pcap,mining,,, , ,,Conflux 矿池流量
-RVN.pcap,local:mining-pool-detection/valid/external_valid/RVN.pcap,pcap,mining,,, , ,,Ravencoin 矿池流量
-ae.pcap,local:mining-pool-detection/valid/external_valid/ae.pcap,pcap,mining,,, , ,,AE 矿池流量
-conflux.pcap,local:mining-pool-detection/valid/external_valid/conflux.pcap,pcap,mining,,, , ,,Conflux 矿池流量
-ergo.pcap,local:mining-pool-detection/valid/external_valid/ergo.pcap,pcap,mining,,, , ,,Ergo 矿池流量
-# 公开挖矿流量 PCAP (CJ-Sniffer-Dataset)
-cj_sniffer_mining,,pcap,mining,,, , ,,CJ-Sniffer 挖矿流量样本(待下载)
-# 公开良性流量 PCAP (ISCX VPN-nonVPN)
-iscx_benign,,pcap,benign,,, , ,,ISCX VPN-nonVPN 良性流量(待下载)
-# 从现有数据集导出的回放用 PCAP
-mining_pool_train,,pcap,mining,,, , ,,从 train_dataset.tsv 重建(待评估可行性)
+13th_Gen_Intel_Core_i9-13900HX_hashvault_flow_0001.pcap,plan3/pcaps/mining/,pcap,mining,1,,0.023,7433138b6ad9e4e0540235ec44b6c9e0e4c7e825f78456ce4b645c6fe96fc4b8,2026-07-03,HashVault 矿池挖矿流量 (单流)
+aim_chat_3a.pcap,plan3/pcaps/benign/,pcap,benign,1,,0.731,e191df75c12e47d885fed09db9203ef7d84981e14936a69b0bbebf43b33eb7f5,2026-07-03,AIM 聊天良性流量 (单流)
+# === 以下为 ET-BERT 项目自带 PCAP (valid/external_valid/) ===
+BEAM.pcap,local:mining-pool-detection/valid/external_valid/BEAM.pcap,pcap,mining,,,,,,BEAM 矿池流量
+CFX.pcap,local:mining-pool-detection/valid/external_valid/CFX.pcap,pcap,mining,,,,,,Conflux 矿池流量
+RVN.pcap,local:mining-pool-detection/valid/external_valid/RVN.pcap,pcap,mining,,,,,,Ravencoin 矿池流量
+ae.pcap,local:mining-pool-detection/valid/external_valid/ae.pcap,pcap,mining,,,,,,AE 矿池流量
+conflux.pcap,local:mining-pool-detection/valid/external_valid/conflux.pcap,pcap,mining,,,,,,Conflux 矿池流量
+ergo.pcap,local:mining-pool-detection/valid/external_valid/ergo.pcap,pcap,mining,,,,,,Ergo 矿池流量
+# === 待扩展 ===
+# CJ-Sniffer-Dataset: 公开挖矿流量 (待下载)
+# ISCX VPN-nonVPN: 公开良性流量 (已下载, ISCX.zip 在 D:\Project\data\)
