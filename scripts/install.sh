@@ -6,6 +6,13 @@
 # ============================================================
 set -euo pipefail
 
+# AutoDL / root 环境不需要 sudo
+if [ "$(id -u)" = "0" ]; then
+    SUDO=""
+else
+    SUDO="sudo"
+fi
+
 LOG_FILE="install_$(date +%Y%m%d_%H%M%S).log"
 exec > >(tee -a "$LOG_FILE") 2>&1
 
@@ -13,25 +20,25 @@ echo "=========================================="
 echo "Plan3 环境安装开始"
 echo "时间: $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 echo "主机: $(hostname)"
+echo "用户: $(whoami) (uid=$(id -u))"
 echo "=========================================="
 
 # ---- 1. 系统更新 ----
 echo "[1/6] 系统更新..."
-sudo apt update -y
-sudo apt upgrade -y
+$SUDO apt update -y
+$SUDO apt upgrade -y
 
 # ---- 2. 安装 Docker ----
 echo "[2/6] 安装 Docker + Compose 插件..."
-sudo apt install -y docker.io docker-compose-plugin
-sudo systemctl enable docker
-sudo systemctl start docker
-sudo usermod -aG docker "$USER"
+$SUDO apt install -y docker.io docker-compose-plugin
+$SUDO systemctl enable docker 2>/dev/null || true
+$SUDO systemctl start docker 2>/dev/null || service docker start 2>/dev/null || true
 echo "Docker 版本:"
-docker version --format '{{.Server.Version}}' 2>/dev/null || echo "需要重新登录使 docker 组生效"
+docker version --format '{{.Server.Version}}' 2>/dev/null || echo "Docker 未启动，检查 systemctl 或 service"
 
 # ---- 3. 安装网络工具 ----
 echo "[3/6] 安装网络工具..."
-sudo apt install -y \
+$SUDO apt install -y \
     tcpreplay \
     tshark \
     tcpdump \
@@ -40,11 +47,6 @@ sudo apt install -y \
     net-tools \
     jq
 
-# 配置 tshark 允许非 root 抓包
-echo "wireshark-common wireshark-common/install-setuid boolean true" | sudo debconf-set-selections
-sudo DEBIAN_FRONTEND=noninteractive dpkg-reconfigure wireshark-common
-sudo usermod -aG wireshark "$USER"
-
 echo "tcpreplay 版本:"
 tcpreplay --version 2>&1 | head -1
 echo "tshark 版本:"
@@ -52,26 +54,23 @@ tshark --version 2>&1 | head -1
 
 # ---- 4. 安装 Python 环境 ----
 echo "[4/6] 安装 Python 环境..."
-sudo apt install -y \
+$SUDO apt install -y \
     python3 \
     python3-pip \
     python3-venv
 
-# 创建虚拟环境
-python3 -m venv venv
-source venv/bin/activate
-
-# ---- 5. 安装 Python 依赖 ----
+# 直接安装 Python 依赖 (root 环境无需 venv)
 echo "[5/6] 安装 Python 依赖..."
-pip install --upgrade pip
-pip install \
+pip3 install --upgrade pip 2>/dev/null || python3 -m pip install --upgrade pip
+pip3 install \
     torch \
     numpy \
     scapy \
     pandas \
     tqdm \
     psutil \
-    pyyaml
+    pyyaml \
+    gensim
 
 echo "Python 版本: $(python3 --version)"
 echo "PyTorch 版本: $(python3 -c 'import torch; print(torch.__version__)')"
