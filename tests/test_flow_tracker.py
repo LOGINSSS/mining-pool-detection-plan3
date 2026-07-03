@@ -193,16 +193,19 @@ class TestOutOfOrderPackets(unittest.TestCase):
 
     def test_reverse_packets_in_same_flow(self):
         """双向包即使交替到达，都归入同一流"""
+        # 使用独立的 FlowTable，不受 setUp 中已创建流的影响
+        ft = FlowTable(bidirectional=True, timeout_seconds=60)
+        t0 = time.time()
         tup_c2s = ("10.0.0.1", "10.0.0.2", 55555, 443, 6)
         tup_s2c = ("10.0.0.2", "10.0.0.1", 443, 55555, 6)
 
         # 交替插入两个方向的包
         for i in range(6):
             tup = tup_c2s if i % 2 == 0 else tup_s2c
-            self.ft.get_or_create(tup, self.t0 + i * 0.05)
+            ft.get_or_create(tup, t0 + i * 0.05)
 
-        self.assertEqual(self.ft.active_count, 1,
-                         f"所有包应归入同一流，实际: {self.ft.active_count}")
+        self.assertEqual(ft.active_count, 1,
+                         f"所有包应归入同一流，实际: {ft.active_count}")
 
     def test_byte_counting_accumulates(self):
         """total_bytes 应正确累加所有方向的包"""
