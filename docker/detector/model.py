@@ -61,6 +61,9 @@ class Word2VecEmbedding:
         return embeddings
 
 
+# 训练脚本保存时类名为 RNN，pickle 反序列化需找到这个类
+RNN = StudentRNN
+
 # ============================================================
 # Detector Model Wrapper
 # ============================================================
@@ -88,14 +91,12 @@ class DetectorModel:
                                            self.device)
         print(f"Word2Vec loaded: vocab_size={self.embedding.weight.shape[0]}")
 
-        # 加载模型
-        # 训练脚本用的是 RNN 类名，这里做别名兼容
-        RNN = StudentRNN  # noqa: F841
+        # 加载模型 (训练脚本 torch.save(model, ...) 保存完整对象, 非 state_dict)
         print(f"Loading model from {model_path}...")
         self.model = StudentRNN(word2vec_dim, magic_x, labels_num)
-        self.model.load_state_dict(
-            torch.load(model_path, map_location=self.device,
-                       weights_only=False))
+        loaded = torch.load(model_path, map_location=self.device,
+                            weights_only=False)
+        self.model.load_state_dict(loaded.state_dict())
         self.model.to(self.device)
         self.model.eval()
         print("Model loaded successfully.")
