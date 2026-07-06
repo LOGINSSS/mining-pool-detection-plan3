@@ -178,8 +178,8 @@ def main():
         hex_str = binascii.hexlify(raw_bytes).decode()[:2 * 64]
         new_bigram = new_bigram_encode(hex_str)
 
-        # 旧方法
-        old_bigram = old_bigram_generation(hex_str, packet_len=64)
+        # 旧方法 (原始无 strip, 比较时统一 strip)
+        old_bigram = old_bigram_generation(hex_str, packet_len=64).strip()
 
         bigram_ok = (new_bigram == old_bigram)
         if bigram_ok:
