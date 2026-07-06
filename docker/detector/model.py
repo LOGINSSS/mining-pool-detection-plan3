@@ -89,11 +89,13 @@ class DetectorModel:
         print(f"Word2Vec loaded: vocab_size={self.embedding.weight.shape[0]}")
 
         # 加载模型
+        # 训练脚本用的是 RNN 类名，这里做别名兼容
+        RNN = StudentRNN  # noqa: F841
         print(f"Loading model from {model_path}...")
         self.model = StudentRNN(word2vec_dim, magic_x, labels_num)
         self.model.load_state_dict(
             torch.load(model_path, map_location=self.device,
-                       weights_only=True))
+                       weights_only=False))
         self.model.to(self.device)
         self.model.eval()
         print("Model loaded successfully.")
