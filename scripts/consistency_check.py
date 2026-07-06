@@ -29,6 +29,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..'))
 
 from preprocess import bigram_encode, tokenize_bigram
 from flow_tracker import PacketPred
+from model import StudentRNN
+RNN = StudentRNN  # 训练脚本保存完整模型, pickle 需找到 RNN 类名
 
 
 # ============================================================
