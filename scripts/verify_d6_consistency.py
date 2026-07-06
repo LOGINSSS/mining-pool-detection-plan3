@@ -31,6 +31,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..'))
 from preprocess import bigram_encode as new_bigram_encode
 from preprocess import cut as new_cut
 from preprocess import tokenize_bigram
+from model import StudentRNN
+RNN = StudentRNN  # 兼容训练脚本 pickle 类名
 
 
 # ============================================================
