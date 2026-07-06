@@ -15,6 +15,7 @@ RUN apt update && apt install -y \
     tcpdump \
     iproute2 \
     net-tools \
+    iputils-ping \
     procps \
     && rm -rf /var/lib/apt/lists/*
 
