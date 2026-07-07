@@ -200,7 +200,9 @@ def main():
         # ---- 检查点 3: 模型推理 ----
         try:
             probs, pred, pre_ms, inf_ms = detector.predict(new_src)
+            pcap_name = os.path.basename(args.pcap)
             results["prediction_details"].append({
+                "pcap": pcap_name,
                 "packet": idx,
                 "proto": proto,
                 "src_port": transport.sport,
@@ -286,16 +288,19 @@ def main():
     for cls_id in sorted(class_dist):
         print(f"  Class {cls_id}: {class_dist[cls_id]} ({class_dist[cls_id]/n*100:.1f}%)")
 
-    # ---- 写入详细结果 ----
+    # ---- 写入详细结果 (追加模式, 避免覆盖上一次运行) ----
     out_dir = os.path.join(os.path.dirname(__file__), '..', 'results_tables')
     os.makedirs(out_dir, exist_ok=True)
     out_path = os.path.join(out_dir, 'd6_consistency_check.csv')
 
-    with open(out_path, 'w') as f:
-        f.write("packet,proto,src_port,dst_port,payload_len,pred_class,"
-                "pre_ms,inf_ms,probs\n")
+    write_header = not os.path.exists(out_path)
+    with open(out_path, 'a') as f:
+        if write_header:
+            f.write("pcap,packet,proto,src_port,dst_port,payload_len,"
+                    "pred_class,pre_ms,inf_ms,probs\n")
         for d in results["prediction_details"]:
-            f.write(f"{d['packet']},{d['proto']},{d['src_port']},{d['dst_port']},"
+            f.write(f"{d['pcap']},{d['packet']},{d['proto']},"
+                    f"{d['src_port']},{d['dst_port']},"
                     f"{d['payload_len']},{d['pred_class']},"
                     f"{d['pre_ms']},{d['inf_ms']},"
                     f"\"{' '.join(f'{p:.6f}' for p in d['probs'])}\"\n")
