@@ -37,7 +37,7 @@ echo "=========================================="
 echo "D5: 模型推理验证 (TSV)"
 echo "=========================================="
 
-for tsv in ../valid/test_dataset.tsv ../valid/train_dataset.tsv; do
+for tsv in datasets/xmr/test_dataset.tsv datasets/xmr/train_dataset.tsv; do
     if [ -f "$tsv" ]; then
         samples=$(($(wc -l < "$tsv") - 1))
         max_n=$((samples < 500 ? samples : 500))

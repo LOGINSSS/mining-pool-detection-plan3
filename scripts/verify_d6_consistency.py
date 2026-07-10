@@ -12,7 +12,7 @@ Plan3 D6 - 离线一致性验证
 用法:
   cd plan3
   python3 scripts/verify_d6_consistency.py \
-      --pcap ../valid/external_valid/ae.pcap \
+      --pcap pcaps/mining/xmr1_1.pcap \
       --model_path models/student_dim_16_word2vec_16_epoch_100.bin \
       --word2vec_path models/custom_word2vec_16.model \
       --vocab_path models/encryptd_vocab.txt
@@ -26,7 +26,6 @@ import time
 
 # ---- path setup ----
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'docker', 'detector'))
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..'))
 
 from preprocess import bigram_encode as new_bigram_encode
 from preprocess import cut as new_cut

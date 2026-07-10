@@ -42,7 +42,7 @@ echo ""
 MODEL_PATH=""
 WORD2VEC_PATH=""
 VOCAB_PATH=""
-TEST_TSV="../valid/test_dataset.tsv"
+TEST_TSV="datasets/xmr/test_dataset.tsv"
 
 # 尝试在 models/ 目录查找
 for f in models/student_dim_*.bin models/*.bin; do
@@ -52,14 +52,14 @@ for f in models/student_dim_*.bin models/*.bin; do
     fi
 done
 
-for f in models/custom_word2vec_*.model ../custom_word2vec_*.model; do
+for f in models/custom_word2vec_*.model; do
     if [ -f "$f" ]; then
         WORD2VEC_PATH="$f"
         break
     fi
 done
 
-for f in models/encryptd_vocab.txt ../models/encryptd_vocab.txt; do
+for f in models/encryptd_vocab.txt; do
     if [ -f "$f" ]; then
         VOCAB_PATH="$f"
         break
@@ -79,7 +79,7 @@ if [ -z "$MODEL_PATH" ] || [ -z "$WORD2VEC_PATH" ] || [ -z "$VOCAB_PATH" ]; then
     echo "      --model_path models/xxx.bin \\"
     echo "      --word2vec_path models/xxx.model \\"
     echo "      --vocab_path models/xxx.txt \\"
-    echo "      --test_tsv ../valid/test_dataset.tsv"
+    echo "      --test_tsv datasets/xmr/test_dataset.tsv"
 else
     echo "模型文件: $MODEL_PATH"
     echo "Word2Vec:  $WORD2VEC_PATH"

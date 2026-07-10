@@ -19,11 +19,11 @@ python3 scripts/consistency_check.py \
     --model_path models/student_dim_16_word2vec_16_epoch_100.bin \
     --word2vec_path models/custom_word2vec_16.model \
     --vocab_path models/encryptd_vocab.txt \
-    --test_tsv ../valid/test_dataset.tsv --max_samples 200
+    --test_tsv datasets/xmr/test_dataset.tsv --max_samples 200
 
 # 5. D6 管线一致性验证
 python3 scripts/verify_d6_consistency.py \
-    --pcap ../valid/external_valid/ae.pcap \
+    --pcap pcaps/mining/xmr1_1.pcap \
     --model_path models/student_dim_16_word2vec_16_epoch_100.bin \
     --word2vec_path models/custom_word2vec_16.model \
     --vocab_path models/encryptd_vocab.txt

@@ -11,7 +11,7 @@ Plan3 D5 - 离线一致性验证脚本
       --model_path /path/to/student_model.bin \
       --word2vec_path /path/to/custom_word2vec_16.model \
       --vocab_path /path/to/encryptd_vocab.txt \
-      --test_tsv  ../valid/test_dataset.tsv \
+      --test_tsv  datasets/xmr/test_dataset.tsv \
       --max_samples 200
 """
 import sys
@@ -24,8 +24,7 @@ import torch
 # Add detector module to path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..',
                                 'docker', 'detector'))
-# Add project root for UER
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..'))
+
 
 from preprocess import bigram_encode, tokenize_bigram
 from flow_tracker import PacketPred
