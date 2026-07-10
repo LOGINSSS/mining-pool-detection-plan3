@@ -87,8 +87,9 @@ plan3/
 | D4 | ✅ | 流跟踪器 19/19: 五元组/双向合并/乱序/超时清理 |
 | D5 | ✅ | 模型接入: 500条逐包概率 P50=1.96ms, 吞吐 ~404pps |
 | D6 | ✅ | 管线一致性: 6 PCAP bigram/tokenize 100% 一致 |
-| D7-D9 | ⬜ | 告警策略 A/B/C, N∈{1,3,5,10,20} 循环 |
-| D10-D20 | ⬜ | 混合比例/网络条件/压力测试/绘图 |
+| D7-D9 | ✅ | 告警策略 A/B/C, N∈{1,3,5,10,20} × 5 PCAP = 275 runs |
+| D10 | ✅ | 推荐策略 A_N3_θ0.5: 检测率100%, P50 TTD=77ms |
+| D11-D20 | ⬜ | 混合比例/网络条件/压力测试/绘图 |
 
 ## D5/D6 验证结果速览
 
@@ -96,9 +97,37 @@ plan3/
 D5 — 模型推理 (500 样本)
   预处理 P50: 0.075ms   推理 P50: 1.96ms   吞吐: 404 samples/s
 
-D6 — 新旧管线一致性 (6 挖矿 PCAP)
-  BEAM ✅   CFX ✅   RVN ✅   ae ✅   conflux ✅   ergo ✅
-  bigram 100%   tokenize 100%
+D6 — 新旧管线一致性 (20 挖矿 PCAP)
+  bigram 100%   tokenize 100%   20/20 pass
 ```
+
+## D7-D10 告警策略实验结果
+
+```
+D7-D9 — 策略循环实验 (275 runs, ~2min)
+  模型: 100% 识别挖矿流量为 class 0 ✓
+  策略 A/B/C × N∈{1,3,5,10,20} × θ∈{0.5..0.9}
+
+D10 — 推荐策略: A, N=3, θ=0.5
+  检测率: 100% (多包流 PCAP)
+  P50 TTD: 77ms
+  平均告警包: 2.0
+```
+
+## 产物位置
+
+| 产出 | 路径 | 说明 |
+|------|------|------|
+| T1 环境信息 | `environment.csv` | 云实例规格 |
+| T2 拓扑 | `configs/topology.md` | 网络拓扑图 |
+| T3 策略评估 | `results_tables/T3_prefix_strategy.csv` | 275 rows, strategy×N×θ |
+| T4 检测时延 | `results_tables/T4_detection_delay.csv` | TTD/BTD 明细 |
+| D5 一致性 | `results_tables/consistency_check.csv` | 模型推理验证 |
+| D6 管线一致性 | `results_tables/d6_consistency_check.csv` | bigram/tokenize 对比 |
+| SHA-256 | `results_tables/pcap_sha256.csv` | 21 PCAP 指纹 |
+| D7-D9 脚本 | `scripts/run_experiment_d7_d9.py` | 策略循环实验脚本 |
+| D5/D6 脚本 | `scripts/verify_d5_d6.sh` | 综合验证脚本 |
+| 安装脚本 | `scripts/install.sh` | 云实例环境安装 |
+| 单元测试 | `tests/test_flow_tracker.py` | D4 流跟踪 19 tests |
 
 详细结果见 `results_tables/consistency_check.csv` 和 `d6_consistency_check.csv`。

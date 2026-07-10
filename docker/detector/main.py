@@ -138,7 +138,8 @@ class Detector:
         # 3. 预处理: payload → bigram → token_ids
         payload_len = extract_payload_len(raw_packet)
         bigram_text = packet_to_bigram(raw_packet,
-                                        self.payload_max_bytes)
+                                        self.payload_max_bytes,
+                                        skip_eth_ip_tcp=True)
         src_ids, seg_ids = tokenize_bigram(
             bigram_text, self.tokenizer, CLS_TOKEN, self.seq_length
         )

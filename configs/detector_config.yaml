@@ -10,7 +10,7 @@ model:
   word2vec_path: "/app/models/custom_word2vec_16.model"
   seq_length: 128
   labels_num: 4
-  mining_class: 1               # 挖矿流量对应的 label ID
+  mining_class: 0               # 挖矿流量对应的 label ID (PCAP验证: XMR→class0)
   word2vec_dim: 16
   magic_x: 16                   # BiLSTM hidden dim
 

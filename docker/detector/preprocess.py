@@ -9,8 +9,13 @@ from typing import List
 
 def cut(obj: str, sec: int) -> List[str]:
     """将字符串按固定步长切分"""
+    if len(obj) == 0:
+        return []
     result = [obj[i:i + sec] for i in range(0, len(obj), sec)]
-    remanent_count = len(result[0]) % 4
+    try:
+        remanent_count = len(result[0]) % 4
+    except (IndexError, ZeroDivisionError):
+        remanent_count = 0
     if remanent_count != 0:
         result = [obj[i:i + sec + remanent_count]
                   for i in range(0, len(obj), sec + remanent_count)]
