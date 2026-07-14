@@ -94,7 +94,7 @@ class DetectorModel:
         # 加载模型 (训练脚本 torch.save(model, ...) 保存完整对象, 非 state_dict)
         print(f"Loading model from {model_path}...")
         self.model = StudentRNN(word2vec_dim, magic_x, labels_num)
-        loaded = torch.load(model_path, map_location=self.device,
+        import __main__ as _main; _main.RNN = StudentRNN; loaded = torch.load(model_path, map_location=self.device,
                             weights_only=False)
         self.model.load_state_dict(loaded.state_dict())
         self.model.to(self.device)
@@ -125,7 +125,7 @@ class DetectorModel:
 
         t2 = time.perf_counter()
 
-        probs_np = probs.cpu().numpy()[0]
+        probs_np = probs.cpu().numpy()[0].astype(float)
         pred_class = int(np.argmax(probs_np))
 
         preprocess_ms = (t1 - t0) * 1000

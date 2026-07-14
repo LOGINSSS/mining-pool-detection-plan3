@@ -28,9 +28,9 @@ preprocess:
 
 # ---- 告警配置 ----
 alarm:
-  strategy: "B"                 # A: 单包 | B: 多数投票 | C: 平均置信度
-  N: 10                         # 前 N 个包
-  theta: 0.7                    # 置信度阈值 (策略 A/C)
+  strategy: "A"                 # A: 单包 | B: 多数投票 | C: 平均置信度
+  N: 1                         # 前 N 个包
+  theta: 0.5                    # 置信度阈值 (策略 A/C)
 
 # ---- 流表配置 ----
 flow:

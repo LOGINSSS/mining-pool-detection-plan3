@@ -65,7 +65,7 @@ def packet_to_bigram(payload: bytes,
         # 跳过 Ethernet(14) + IP(20) + TCP(20) = 54 字节最小头部
         # 训练时用的 offset 是 92 个 hex 字符 = 46 字节 (从 IP 层开始)
         # 这里用更保守的 54 字节偏移
-        payload = payload[54:]
+        payload = payload[46:]
 
     hex_str = binascii.hexlify(payload).decode()[:2 * payload_max_bytes]
     return bigram_encode(hex_str, packet_len=len(hex_str))

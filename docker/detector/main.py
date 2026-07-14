@@ -26,7 +26,8 @@ from preprocess import packet_to_bigram, tokenize_bigram
 from flow_tracker import (FlowTable, extract_5tuple,
                            extract_payload_len, PacketPred)
 from alarm import check_alarm
-from model import DetectorModel
+from model import DetectorModel, StudentRNN
+RNN = StudentRNN  # 兼容训练脚本 pickle 类名
 from logger import DetectorLogger, compute_flow_metrics
 from stats import SystemStats
 

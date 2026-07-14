@@ -1,0 +1,36 @@
+model:
+  type: "word2vec_bilstm"
+  model_path: "/app/models/student_dim_16_word2vec_16_epoch_100.bin"
+  vocab_path: "/app/models/encryptd_vocab.txt"
+  word2vec_path: "/app/models/custom_word2vec_16.model"
+  seq_length: 128
+  labels_num: 4
+  mining_class: 0
+  word2vec_dim: 16
+  magic_x: 16
+
+capture:
+  interface: "eth0"
+  filter: "tcp or udp"
+  snapshot_length: 256
+  read_timeout_ms: 100
+
+preprocess:
+  payload_max_bytes: 64
+  bigram_mode: true
+
+alarm:
+  strategy: "A"
+  N: 999
+  theta: 2.0
+
+flow:
+  timeout_seconds: 999999
+  max_flows: 100000
+  bidirectional: true
+
+logging:
+  packet_log: "/app/logs/packet_log.jsonl"
+  flow_log: "/app/logs/flow_log.jsonl"
+  system_log: "/app/logs/system_log.jsonl"
+  log_interval_packets: 5000
