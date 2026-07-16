@@ -116,6 +116,7 @@ class Detector:
         # ---- State ----
         self.running = False
         self.last_cleanup = time.time()
+        self._recent_hashes: set = set()  # 去重：最近 N 个包的 hash
 
     def process_packet(self, raw_packet, timestamp: float) -> dict:
         """
@@ -131,6 +132,14 @@ class Detector:
         if five_tuple is None:
             self.stats.record_dropped()
             return None
+
+        # 1.5 去重：Docker bridge 可能导致同一包被捕获多次
+        pkt_hash = hash(raw_packet[:64])  # 只 hash 前64字节足够区分
+        if pkt_hash in self._recent_hashes:
+            return None
+        self._recent_hashes.add(pkt_hash)
+        if len(self._recent_hashes) > 10000:
+            self._recent_hashes.clear()  # 周期性清空
 
         # 2. 流表查找/创建
         flow = self.flow_table.get_or_create(five_tuple, timestamp)
