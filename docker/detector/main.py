@@ -97,7 +97,6 @@ class Detector:
         self.alarm_strategy = cfg['alarm']['strategy']
         self.alarm_N = cfg['alarm']['N']
         self.alarm_theta = cfg['alarm']['theta']
-        self.mining_class = cfg['model']['mining_class']
 
         # ---- Logger ----
         self.logger = DetectorLogger(
@@ -163,15 +162,15 @@ class Detector:
 
         # 6. 告警检查
         if not flow.alarmed:
+            from alarm import get_mining_prob
             triggered = check_alarm(
                 flow,
                 self.alarm_strategy,
                 self.alarm_N,
                 self.alarm_theta,
-                self.mining_class,
             )
             if triggered:
-                conf = probs[self.mining_class]
+                conf = get_mining_prob(probs.tolist())
                 self.flow_table.mark_alarmed(
                     flow.flow_id,
                     len(flow.packets) - 1,

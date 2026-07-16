@@ -10,7 +10,7 @@ model:
   word2vec_path: "/app/models/custom_word2vec_16.model"
   seq_length: 128
   labels_num: 4
-  mining_class: 0               # 挖矿流量对应的 label ID (PCAP验证: XMR→class0)
+  mining_classes: [1, 2, 3]      # 训练集: 0=Benign, 1=BTC, 2=ETC, 3=XMR
   word2vec_dim: 16
   magic_x: 16                   # BiLSTM hidden dim
 
@@ -29,7 +29,7 @@ preprocess:
 # ---- 告警配置 ----
 alarm:
   strategy: "A"                 # A: 单包 | B: 多数投票 | C: 平均置信度
-  N: 1                         # 前 N 个包
+  N: 1                         # 前 N 个包 (N>1时自动退化为min(N,流包数))
   theta: 0.5                    # 置信度阈值 (策略 A/C)
 
 # ---- 流表配置 ----
