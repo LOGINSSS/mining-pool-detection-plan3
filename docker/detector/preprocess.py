@@ -47,25 +47,20 @@ def bigram_encode(hex_string: str, packet_len: int = 64) -> str:
     return result.strip()
 
 
-def packet_to_bigram(payload: bytes,
+def packet_to_bigram(raw_packet: bytes,
                      payload_max_bytes: int = 64,
                      skip_eth_ip_tcp: bool = True) -> str:
     """
-    原始 payload bytes → bigram token 字符串
+    原始 packet bytes → bigram token 字符串
 
-    Args:
-        payload: 原始包数据 (从 IP 层开始或完整帧)
-        payload_max_bytes: 取 payload 前 N 字节
-        skip_eth_ip_tcp: 是否跳过 Ethernet/IP/TCP 头部 (46字节)
-
-    Returns:
-        space-separated bigram tokens, e.g. "50 01 18 ab ..."
+    使用与原版 ET-BERT 训练一致的预处理：
+    raw[46:] = 去掉 Ethernet(14) + IP(20) + TCP ports+seq+ack(12) = 46 字节
+    保留 TCP flags/window + TLS payload（与训练数据分布一致）
     """
+    # 训练使用 packet_string[92:] (92 hex chars = 46 bytes)
+    # 保留: TCP dataoffset+flags+window+checksum+urgent(8字节) + 真实payload
     if skip_eth_ip_tcp:
-        # 跳过 Ethernet(14) + IP(20) + TCP(20) = 54 字节最小头部
-        # 训练时用的 offset 是 92 个 hex 字符 = 46 字节 (从 IP 层开始)
-        # 这里用更保守的 54 字节偏移
-        payload = payload[46:]
+        payload = raw_packet[46:]
 
     hex_str = binascii.hexlify(payload).decode()[:2 * payload_max_bytes]
     return bigram_encode(hex_str, packet_len=len(hex_str))

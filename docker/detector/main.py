@@ -18,6 +18,7 @@ import os
 import time
 import signal
 import argparse
+from pathlib import Path
 import yaml
 import torch
 import numpy as np
@@ -116,7 +117,7 @@ class Detector:
         # ---- State ----
         self.running = False
         self.last_cleanup = time.time()
-        self._recent_hashes: set = set()  # 去重：最近 N 个包的 hash
+        self._seen_packets: dict = {}  # flow_id → last_timestamp, 用于去重
 
     def process_packet(self, raw_packet, timestamp: float) -> dict:
         """
@@ -133,13 +134,18 @@ class Detector:
             self.stats.record_dropped()
             return None
 
-        # 1.5 去重：Docker bridge 可能导致同一包被捕获多次
-        pkt_hash = hash(raw_packet[:64])  # 只 hash 前64字节足够区分
-        if pkt_hash in self._recent_hashes:
+        # 1.5 去重：同一流+同一毫秒内的重复包（Docker bridge 3x 捕获）
+        flow_key = f"{five_tuple[0]}:{five_tuple[1]}:{five_tuple[2]}:{five_tuple[3]}:{five_tuple[4]}"
+        ts_ms = int(timestamp * 1000)
+        seen_key = f"{flow_key}:{ts_ms}"
+        if seen_key in self._seen_packets:
             return None
-        self._recent_hashes.add(pkt_hash)
-        if len(self._recent_hashes) > 10000:
-            self._recent_hashes.clear()  # 周期性清空
+        self._seen_packets[seen_key] = timestamp
+        # 滑动清理
+        if len(self._seen_packets) > 100000:
+            old_keys = sorted(self._seen_packets.keys())
+            for k in old_keys[:50000]:
+                del self._seen_packets[k]
 
         # 2. 流表查找/创建
         flow = self.flow_table.get_or_create(five_tuple, timestamp)
@@ -235,6 +241,9 @@ class Detector:
                 self.stats.record_dropped()
 
         bpf_filter = self.config['capture'].get('filter', 'tcp or udp')
+        print("[Detector] READY", flush=True)
+        # 创建就绪标记文件（供网格脚本检测）
+        Path("/app/logs/.detector_ready").touch()
         sniff(iface=interface,
               filter=bpf_filter,
               prn=packet_callback,
