@@ -110,11 +110,24 @@ pcaps/exp2/
 | D1-D3 | 环境搭建 (S1 实例, Docker, compose, 网络) | ✅ |
 | D4-D6 | 流表 + 模型接入 + 实验0 管线一致性 | ✅ |
 | D7-D10 | **LIVE 实时重放验证** (strategy A/N=1/θ=0.5, `--multiplier=1.0`) | ✅ |
-| D11-D13 | 混合比例 (R10/R1/R0.1) | ⬜ |
-| D14-D15 | 网络条件 (N1/N2, tc netem) | ⬜ |
+| D11-D13 | 混合比例 (R10/R1/R0.1) | ✅ |
+| D14-D15 | 网络条件 (N1/N2, tc netem) | ✅ |
 | D16-D17 | 压力测试 (S1/S2, 1k-20k pps) | ⬜ |
 | D18-D20 | 稳定性 + 报告 | ⬜ |
-| 老师要求 | VPN 隧道鲁棒性 (tcpreplay + OpenVPN/WireGuard) | ⬜ |
+| 老师要求 | VPN 隧道鲁棒性 (tcpreplay + OpenVPN) | 🔄 |
+
+## 交付表格
+
+| 编号 | 文件 | 内容 | 状态 |
+|:---:|------|------|:--:|
+| T1 | environment.csv | 云实例环境参数 | ✅ |
+| T2 | traffic_scenarios.csv | 场景流数/包数/比例 | ✅ |
+| T3 | T3_prefix_strategy.csv | 策略×N值的 P/R/F1 | ✅ |
+| T4 | T4_detection_delay.csv | TTD/BTD 延迟 | ✅ |
+| T5 | T5_prevalence.csv | 混合比例检测结果 | ✅ |
+| T6 | T6_network_conditions.csv | 网络条件影响 | ✅ |
+| T7/T8 | — | 压力测试(未完成) | ⬜ |
+| T9 | flow_log_R*.jsonl | 逐流告警日志 | ✅ |
 
 ## 实验 0：离线/在线一致性
 
@@ -133,6 +146,44 @@ pcaps/exp2/
 
 结论：截断与预处理对离线/在线两种模式完全等价，管线验证通过。
 
+## 实验 1：前 N 包策略比较
+
+19 个矿流 PCAP × 3 策略(A/B/C) × 5 N 值(1/3/5/10/20), θ=0.5。产出 T3/T4。
+
+结论：策略和 N 值对结果无影响（模型输出近似 one-hot），BTC/ETC 100% 检出，XMR 部分漏检。
+
+## 实验 2：混合比例
+
+R10(10%) / R1(1%) / R0.1(0.1%) 三个场景离线检测。产出 T5。
+
+| 场景 | 总流数 | 告警 | FP | FP/1k | P | R |
+|------|--------|------|-----|-------|----|----|
+| R10 | 979 | 220 | 120 | 136.5 | 0.455 | 1.0 |
+| R1 | 9,975 | 220 | 120 | 12.2 | 0.455 | 1.0 |
+| R0.1 | 43,762 | 152 | 122 | 2.8 | 0.197 | 1.0 |
+
+结论：模型 Recall 100%（矿流全检出），但良性 Facebook/TLS 流量被误判为挖矿（FP~120）。低比例下 FP/1k 显著下降。
+
+## 实验 3：网络条件
+
+N0(无)/N1(delay 50ms, loss 0.1%)/N2(delay 100ms, loss 1%)。产出 T6。
+
+| 条件 | F1 | 流数 | 告警 |
+|------|-----|------|------|
+| N0 | 0.374 | 958 | 220 |
+| N1 | 0.374 | 958 | 220 |
+| N2 | 0.373 | 956 | 219 |
+
+结论：网络延迟和丢包对检测无影响。replay 容器使用 `network_mode: service:detector` 共享 detector 网络栈。
+
+## 实验 5：VPN 隧道伪装
+
+OpenVPN 加密隧道伪装矿流。矿流原始 `raw[46:]` 为 Stratum 明文 → 经 VPN 后变为加密随机字节。产出 `pcaps/exp5/vpn_*.pcap`。
+
+```bash
+python3 scripts/prep_exp5_vpn.py   # 配置 VPN + 生成全部 VPN 伪装 PCAP
+```
+
 ## D7-D10 验证结论
 
 ```
@@ -145,12 +196,22 @@ ETC/XMR:             模型在这些协议变体上覆盖率不足 (训练数据
 策略选择: A/N=1/θ=0.5 (模型输出 one-hot, 策略无差异)
 ```
 
-## 已知问题
+## 关键修复记录
 
-1. **ETC2 TCP options**: 32 字节 TCP 头，`raw[46:]` 读入 TCP 选项作为 payload → 模型误判
-2. **丢包**: miner_submit 天然 ~1400pps, Python scapy sniff ~250pps 极限, 大量丢包
-3. **detector 启动慢**: 模型加载 ~6s, 需 `.detector_ready` 文件同步
-4. **Docker bridge 3x 捕获**: 同包被 bridge 复制 3 次, 已用 `flow_id:ms` 去重
+| 修复 | 文件 | 说明 |
+|------|------|------|
+| 预处理偏移 | `preprocess.py` | `raw[46:]` = Ethernet(14)+IP(20)+TCP(12)=46, 保留 TLS payload |
+| 五元组提取 | `flow_tracker.py` | `Ether(raw)` 剥 Ethernet 头，避免 wrpcap 输出的 IP 误读 |
+| ready 信号 | `main.py` | `.detector_ready` 标记文件，detector_up 轮询等待 |
+| wait_and_shutdown | `run_experiment.py` | 轮询 flow_log 稳定后才杀 detector，替代 sleep(5) |
+| service:detector | `compose.yaml` | replay 共享 detector 网络栈，绕过 Docker bridge 丢包 |
+| 安装脚本 | `install.sh` | 增加 openvpn easy-rsa 依赖 |
+
+## 已知限制
+
+1. **Docker bridge 丢包**: bridge 模式下仅 ~18% 捕获率，已改用 `service:detector`
+2. **良性误报**: 模型将部分 Facebook TLS/HTTPS 判为 XMR 挖矿（FP ~120）
+3. **R0.1 比例偏离**: 良性流 43757→实际 0.0685% 而非 0.1%
 
 ## Git 约定
 
