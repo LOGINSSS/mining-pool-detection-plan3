@@ -39,7 +39,7 @@ docker version --format '{{.Server.Version}}' 2>/dev/null || echo "Docker 未启
 # ---- 3. 安装网络工具 ----
 echo "[3/6] 安装网络工具..."
 $SUDO apt install -y \
-    tcpreplay \
+    tcpreplay openvpn easy-rsa \
     tshark \
     tcpdump \
     iproute2 \

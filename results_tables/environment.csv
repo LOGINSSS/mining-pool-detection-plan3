@@ -1,0 +1,3 @@
+instance,cloud,region,vcpus,ram,os,docker,model_hash,pcap_hash
+S1,UCloud,华北二A,12,32,Ubuntu 22.04,29.1.3,,,
+S2,待定,,8,16,Ubuntu 22.04,,,,

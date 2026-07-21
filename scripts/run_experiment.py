@@ -72,6 +72,29 @@ def get_pcaps_by_category(category: str) -> List[Path]:
     return sorted(d.glob("**/*.pcap"))
 
 
+def wait_and_shutdown(det):
+    """轮询 flow_log 直到不再增长，再优雅关闭 detector"""
+    flow_log = LOGS / "flow_log.jsonl"
+    stable = 0
+    last_n = -1
+    for _ in range(120):  # 最多等 120 秒
+        time.sleep(1)
+        if flow_log.exists():
+            n = int(subprocess.check_output(["wc", "-l", str(flow_log)]).split()[0])
+            if n == last_n and n > 0:
+                stable += 1
+                if stable >= 3:
+                    break
+            else:
+                stable = 0
+            last_n = n
+    detector_down()
+    try:
+        det.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        det.kill()
+
+
 def detector_down():
     """停止 detector 容器中的 python3 进程"""
     subprocess.run(
@@ -116,8 +139,10 @@ def detector_up(strategy: str, N: int, theta: float, mode: str = "offline",
     return det
 
 
-def replay_live(pcap_list: List[str], pps: int = 200) -> Tuple[str, int]:
-    """tcpreplay 回放多个 PCAP（直接回放截断文件，不走合并）"""
+def replay_live(pcap_list, pps=200):
+    """tcpreplay 回放 PCAP（字符串或列表均可）"""
+    if isinstance(pcap_list, str):
+        pcap_list = [pcap_list]
     t0 = time.time()
     cmd = ["docker", "compose", "exec", "-T", "replay",
            "tcpreplay", "--intf1=eth0", f"--pps={pps}"]
@@ -225,12 +250,7 @@ def run_exp0(pcap_path: str, pps: int = 200, **_):
     det = detector_up("A", 1, 0.5, mode="live")
     # replay (miner_submit 这种大文件用 pps 控制)
     stdout, stderr, elapsed = replay_live(pcap_path, pps=pps)
-    time.sleep(5)
-    detector_down()
-    try:
-        det.wait(timeout=10)
-    except subprocess.TimeoutExpired:
-        det.kill()
+    wait_and_shutdown(det)
 
     live_log = LOGS / "packet_log.jsonl"
     if not live_log.exists():
@@ -375,81 +395,189 @@ def run_exp1(strategies: List[str], N_values: List[int],
 # ══════════════════════════════════════════════════════════════
 
 def run_exp2(scenarios: List[str], pps: int = DEFAULT_PPS, **_):
+    """混合比例实验: 从截断PCAP按比例选文件+截断大文件, LIVE回放"""
+    from scapy.all import IP, TCP, UDP, wrpcap
+    from scapy.utils import PcapReader
+
     manifest = read_manifest()
     mining_files = sorted([r for r in manifest if r["category"] == "mining"],
                           key=lambda r: r["filename"])
     benign_files = sorted([r for r in manifest if r["category"] == "benign"],
                           key=lambda r: r["filename"])
-    SPEC = {"R10": {"mining": 100, "ratio": 0.10}, "R1": {"mining": 100, "ratio": 0.01}, "R0.1": {"mining": 30, "ratio": 0.001}}
-    PCAPS_DIR = P / "pcaps"
+
+    SCENARIO_SPEC = {
+        "R10":  {"mining": 100, "ratio": 0.10},
+        "R1":   {"mining": 100, "ratio": 0.01},
+        "R0.1": {"mining": 30,  "ratio": 0.001},
+    }
 
     print(f"\n{'='*60}")
     print(f"Experiment 2: Mixed Ratio (Prevalence)")
-    print(f"  Scenarios: {scenarios}  PPS: {pps}")
+    print(f"  Scenarios: {scenarios}")
+    print(f"  PPS:       {pps}")
     print(f"{'='*60}")
 
-    def pick_and_editcap(file_list, need_flows, category, tmp_dir):
-        picked = []; total = 0
+    def pick_and_truncate(file_list, need_flows, temp_dir):
+        picked = []
+        total = 0
         for r in file_list:
-            if total >= need_flows: break
+            if total >= need_flows:
+                break
             shortage = need_flows - total
             fn = r["filename"]
-            if fn.endswith(".pcapng"): fn = fn[:-6] + "pcap"
-            src = PCAPS_DIR / category / fn
-            if not src.exists(): continue
-            if r["flows"] > shortage * 2 and category == "mining":
-                out_name = f"_ec_{shortage}p_{fn.replace('/', '_')}"
-                out_path = tmp_dir / out_name
+            if fn.endswith(".pcapng"):
+                fn = fn[:-6] + "pcap"
+            src_path = TRUNCATED / r["category"] / fn
+
+            if r["flows"] > shortage * 2:
+                out_name = f"_exp2_{shortage}fl_{fn.replace('/', '_')}"
+                out_path = temp_dir / out_name
                 if not out_path.exists():
-                    print(f"    editcap: {fn} -> ~{shortage} flows")
-                    subprocess.run(["editcap", str(src), str(out_path), f"1-{shortage}"], capture_output=True, check=True)
+                    print(f"    Truncating {fn}: {r['flows']} -> {shortage} flows")
+                    flows_seen = set()
+                    kept = []
+                    with PcapReader(str(src_path)) as reader:
+                        for p in reader:
+                            if IP not in p: continue
+                            s, d = p[IP].src, p[IP].dst; pr = p[IP].proto
+                            sp = dp = 0
+                            if TCP in p: sp, dp = p[TCP].sport, p[TCP].dport
+                            elif UDP in p: sp, dp = p[UDP].sport, p[UDP].dport
+                            if s < d or (s == d and sp < dp):
+                                key = f"{s}:{d}:{sp}:{dp}:{pr}"
+                            else:
+                                key = f"{d}:{s}:{dp}:{sp}:{pr}"
+                            flows_seen.add(key)
+                            if len(flows_seen) > shortage: break
+                            kept.append(p)
+                    out_path.parent.mkdir(parents=True, exist_ok=True)
+                    wrpcap(str(out_path), kept)
                 picked.append(f"exp2/_tmp/{out_name}")
-                total += shortage; break
+                total += shortage
+                break
             else:
-                out_name = f"_ec_full_{fn.replace('/', '_')}"
-                out_path = tmp_dir / out_name
-                if not out_path.exists():
-                    subprocess.run(["editcap", str(src), str(out_path)], capture_output=True, check=True)
-                picked.append(f"exp2/_tmp/{out_name}")
+                picked.append(f"truncated/{r['category']}/{fn}")
                 total += r["flows"]
         return picked, total
 
-    tmp_dir = P / "pcaps" / "exp2" / "_tmp"
-    tmp_dir.mkdir(parents=True, exist_ok=True)
+    temp_dir = P / "pcaps" / "exp2" / "_tmp"
+    temp_dir.mkdir(parents=True, exist_ok=True)
+
     t5_rows = []
 
     for sc in scenarios:
-        spec = SPEC.get(sc)
-        if not spec: continue
-        mn = spec["mining"]; bn = int(mn / spec["ratio"]) - mn
-        mfiles, mact = pick_and_editcap(mining_files, mn, "mining", tmp_dir)
-        bfiles, bact = pick_and_editcap(benign_files, bn, "benign", tmp_dir)
-        pct = mact / (mact + bact) * 100
-        allf = mfiles + bfiles
+        spec = SCENARIO_SPEC.get(sc)
+        if not spec:
+            print(f"  Unknown scenario: {sc}")
+            continue
 
-        print(f"\n  [{sc}] {mact} mining + {bact} benign = {pct:.2f}%  ({len(allf)} files)")
+        mining_n = spec["mining"]
+        benign_n = int(mining_n / spec["ratio"]) - mining_n
+
+        mining_pcaps, m_actual = pick_and_truncate(mining_files, mining_n, temp_dir)
+        benign_pcaps, b_actual = pick_and_truncate(benign_files, benign_n, temp_dir)
+
+        ratio_pct = m_actual / (m_actual + b_actual) * 100
+        all_files = mining_pcaps + benign_pcaps
+
+        print(f"\n  [{sc}] {m_actual} mining + {b_actual} benign = {ratio_pct:.2f}%")
+        print(f"    Replaying {len(all_files)} PCAPs at {pps} pps...")
+
         detector_down()
         det = detector_up("A", 1, 0.5, mode="live")
-        stdout, stderr, elapsed = replay_live(allf, pps)
-        time.sleep(5)
-        detector_down()
-        try: det.wait(timeout=10)
-        except: det.kill()
+        stdout, stderr, elapsed = replay_live(all_files, pps)
+
+        wait_and_shutdown(det)
 
         flows = parse_flow_log()
-        m = compute_metrics(flows, mining_expected=mact)
-        t5_rows.append({"scenario": sc, "mining_flows": mact, "benign_flows": bact,
-            "total_flows": m["total_flows"], "alarmed": m["alarmed"],
-            "tp": m["tp"], "fp": m["fp"], "fn": m["fn"], "tn": m["tn"],
-            "precision": m["precision"], "recall": m["recall"], "f1": m["f1"],
-            "fp_per_1k": m["fp_per_1k"], "replay_seconds": round(elapsed, 0), "pps": pps})
-        print(f"    alarms={m['alarmed']} P={m['precision']:.3f} R={m['recall']:.3f}")
+        m = compute_metrics(flows, mining_expected=m_actual)
 
-    save_csv(RESULTS / "T5_prevalence.csv", t5_rows,
-        ["scenario", "mining_flows", "benign_flows", "total_flows", "alarmed",
-         "tp", "fp", "fn", "tn", "precision", "recall", "f1", "fp_per_1k",
-         "replay_seconds", "pps"])
+        t5_rows.append({
+            "scenario": sc,
+            "mining_flows": m_actual,
+            "benign_flows": b_actual,
+            "total_flows": m["total_flows"],
+            "alarmed": m["alarmed"],
+            "tp": m["tp"], "fp": m["fp"], "fn": m["fn"], "tn": m["tn"],
+            "precision": m["precision"],
+            "recall": m["recall"],
+            "f1": m["f1"],
+            "fp_per_1k": m["fp_per_1k"],
+            "replay_seconds": round(elapsed, 0),
+            "pps": pps,
+        })
+
+        print(f"    alarms={m['alarmed']} P={m['precision']:.3f} "
+              f"R={m['recall']:.3f} F1={m['f1']:.3f} FP/1k={m['fp_per_1k']}")
+
+    save_csv(RESULTS / "T5_prevalence.csv", t5_rows, [
+        "scenario", "mining_flows", "benign_flows", "total_flows", "alarmed",
+        "tp", "fp", "fn", "tn",
+        "precision", "recall", "f1", "fp_per_1k",
+        "replay_seconds", "pps",
+    ])
     print(f"\nT5: {RESULTS / 'T5_prevalence.csv'}")
+
+
+# ══════════════════════════════════════════════════════════════
+#  Experiment 3: Network Conditions
+# ══════════════════════════════════════════════════════════════
+
+NETEM_SPEC = {
+    "N0": None,                          # 无注入
+    "N1": "delay 50ms loss 0.1%",        # 轻度延迟 + 低丢包
+    "N2": "delay 100ms 10ms loss 1%",    # 中度延迟 + 1% 丢包
+}
+
+
+def apply_netem(container: str, condition: str):
+    """在容器接口上应用 tc netem"""
+    spec = NETEM_SPEC.get(condition)
+    if spec is None:
+        # N0: 清除已有规则
+        subprocess.run(
+            ["docker", "compose", "exec", "-T", container,
+             "tc", "qdisc", "del", "dev", "eth0", "root"],
+            cwd=str(P), capture_output=True, timeout=10
+        )
+        return
+
+    # 先清除再添加
+    subprocess.run(
+        ["docker", "compose", "exec", "-T", container,
+         "tc", "qdisc", "del", "dev", "eth0", "root"],
+        cwd=str(P), capture_output=True, timeout=10
+    )
+    subprocess.run(
+        ["docker", "compose", "exec", "-T", container,
+         "tc", "qdisc", "add", "dev", "eth0", "root", "netem"] + spec.split(),
+        cwd=str(P), capture_output=True, timeout=10, check=True
+    )
+
+
+def verify_netem(condition: str) -> Dict:
+    """用 ping 验证实际延迟和丢包，返回 {delay_ms, loss_pct}"""
+    if condition == "N0":
+        return {"delay_ms": 0, "loss_pct": 0}
+    result = subprocess.run(
+        ["docker", "compose", "exec", "-T", "replay",
+         "ping", "-c", "20", "-q", "192.168.100.10"],
+        cwd=str(P), capture_output=True, text=True, timeout=30
+    )
+    # 解析 ping -q 输出
+    actual_delay, actual_loss = 0.0, 0.0
+    for line in result.stdout.split("\n"):
+        if "avg" in line:
+            # rtt min/avg/max/mdev = 0.123/0.456/0.789/0.123 ms
+            parts = line.split("/")
+            if len(parts) >= 5:
+                actual_delay = float(parts[4])
+        if "loss" in line:
+            # 20 packets transmitted, 20 received, 0% packet loss
+            pct = line.split("%")[0].split()[-1]
+            actual_loss = float(pct)
+    return {"delay_ms": actual_delay, "loss_pct": actual_loss}
+
 
 def run_exp3(conditions: List[str], pcap_name: str = None, **_):
     """网络条件实验"""
@@ -461,7 +589,7 @@ def run_exp3(conditions: List[str], pcap_name: str = None, **_):
         test_pcap = f"truncated/mining/{pcap_name}"
     else:
         # 默认选 miner_submit (最大的那个)
-        test_pcap = "truncated/mining/miner_submit.pcap"
+        test_pcap = "exp2/R10.pcap"
 
     print(f"\n{'='*60}")
     print(f"Experiment 3: Network Conditions")
@@ -552,12 +680,7 @@ def run_exp4(pps_values: List[int], instance: str = "S1", **_):
             replay_live(test_pcap, pps=pps)
         elapsed = time.time() - t0
 
-        time.sleep(5)
-        detector_down()
-        try:
-            det.wait(timeout=5)
-        except:
-            det.kill()
+        wait_and_shutdown(det)
 
         # 读系统日志获取性能指标
         sys_log = LOGS / "system_log.jsonl"
@@ -627,7 +750,7 @@ def main():
     # exp2
     p2 = sub.add_parser("exp2", help="混合比例实验")
     p2.add_argument("--scenarios", default="R10,R1,R0.1", help="场景 (default: R10,R1,R0.1)")
-    p2.add_argument("--pps", type=int, default=200, help="回放速率 pps (default: 200)")
+    p2.add_argument("--pps", type=int, default=30, help="回放速率 pps (default: 30)")
 
     # exp3
     p3 = sub.add_parser("exp3", help="网络条件实验")

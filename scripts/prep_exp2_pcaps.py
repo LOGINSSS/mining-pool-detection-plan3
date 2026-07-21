@@ -110,10 +110,14 @@ def main():
         out_path = OUT_DIR / f"{sc}.pcap"
         all_paths = [str(p[0]) for p in m_files + b_files]
         print(f"  Merging {len(all_paths)} files -> {out_path} ...")
-        subprocess.run(
-            ["mergecap", "-F", "pcap", "-w", str(out_path)] + all_paths,
-            check=True, capture_output=True, text=True, timeout=300
-        )
+        from scapy.utils import PcapReader
+        from scapy.all import wrpcap
+        packets = []
+        for fp in all_paths:
+            with PcapReader(fp) as r:
+                for pkt in r:
+                    packets.append(pkt)
+        wrpcap(str(out_path), packets)
         mb = round(out_path.stat().st_size / (1024*1024), 1)
         print(f"  Done: {out_path.name} ({mb} MB)")
 

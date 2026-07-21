@@ -1,0 +1,4 @@
+scenario,mining_flows,benign_flows,packets,bytes,mining_ratio,replay_pps,duration
+R10,100,900,6812,1301023,0.10,50,136
+R1,100,9900,34103,3372000,0.01,50,682
+R0.1,30,43757,112630,9019000,0.000685,50,2253

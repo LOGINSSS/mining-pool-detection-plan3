@@ -56,56 +56,32 @@ class FlowState:
 
 def extract_5tuple(raw_packet) -> Optional[tuple]:
     """
-    从原始包提取五元组 (src_ip, dst_ip, src_port, dst_port, proto)
-
-    Fix: 先用 Ether() 剥掉可能的 Ethernet 头，避免 IP() 把 MAC 字节
-    误读为 IP 头（导致垃圾五元组，1 条流被拆成 N 条假流）。
-
-    Args:
-        raw_packet: 原始字节串 (可能是 Ethernet+IP 或纯 IP)
-
-    Returns:
-        (src_ip, dst_ip, src_port, dst_port, proto) or None
+    从原始包提取五元组。先用 Ether() 剥 Ethernet 头（wrpcap 输出需要）
     """
     if not HAS_SCAPY:
         return _extract_5tuple_raw(raw_packet)
 
-    # 尝试多种方式获取 IP 层
-    ip_pkt = None
-    # 方式 1: 按 Ethernet 帧解析（剥掉 MAC 头，正确获取 IP）
     try:
         eth = Ether(raw_packet)
         if IP in eth:
-            ip_pkt = eth[IP]
+            pkt = eth[IP]
+        else:
+            pkt = IP(raw_packet)
     except Exception:
-        pass
-
-    # 方式 2: 直接按 IP 解析（适用于无 Ethernet 头的裸 IP 包）
-    if ip_pkt is None:
         try:
-            ip_pkt = IP(raw_packet)
+            pkt = IP(raw_packet)
         except Exception:
-            pass
+            return None
 
-    # 方式 3: Fallback 手动解析
-    if ip_pkt is None:
-        return _extract_5tuple_raw(raw_packet)
-
-    # 从 IP 层提取五元组
-    proto = ip_pkt.proto
-    src_ip = ip_pkt.src
-    dst_ip = ip_pkt.dst
-
-    if TCP in ip_pkt:
-        src_port = ip_pkt[TCP].sport
-        dst_port = ip_pkt[TCP].dport
-    elif UDP in ip_pkt:
-        src_port = ip_pkt[UDP].sport
-        dst_port = ip_pkt[UDP].dport
+    proto = pkt.proto
+    src_ip = pkt.src
+    dst_ip = pkt.dst
+    if TCP in pkt:
+        src_port = pkt[TCP].sport; dst_port = pkt[TCP].dport
+    elif UDP in pkt:
+        src_port = pkt[UDP].sport; dst_port = pkt[UDP].dport
     else:
-        src_port = 0
-        dst_port = 0
-
+        src_port = 0; dst_port = 0
     return (src_ip, dst_ip, src_port, dst_port, proto)
 
 
@@ -157,24 +133,17 @@ def extract_payload_len(raw_packet) -> int:
     """提取 payload 长度"""
     if HAS_SCAPY:
         try:
-            # 先剥 Ethernet 头
-            pkt = Ether(raw_packet)
-            if IP in pkt:
-                pkt = pkt[IP]
+            eth = Ether(raw_packet)
+            if IP in eth: pkt = eth[IP]
+            else: pkt = IP(raw_packet)
         except Exception:
-            try:
-                pkt = IP(raw_packet)
-            except Exception:
-                return len(raw_packet) - 54
-
+            try: pkt = IP(raw_packet)
+            except: return len(raw_packet) - 54
         try:
-            if TCP in pkt:
-                return len(pkt[TCP].payload)
-            elif UDP in pkt:
-                return len(pkt[UDP].payload)
-        except Exception:
-            pass
-    return len(raw_packet) - 54  # rough estimate
+            if TCP in pkt: return len(pkt[TCP].payload)
+            elif UDP in pkt: return len(pkt[UDP].payload)
+        except: pass
+    return len(raw_packet) - 54
 
 
 # ============================================================

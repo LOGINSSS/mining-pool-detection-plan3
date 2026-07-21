@@ -10,7 +10,6 @@ models/
 pcaps/
 datasets/
 logs/
-results_tables/
 
 # Docker
 docker/detector/__pycache__/

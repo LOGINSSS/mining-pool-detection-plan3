@@ -1,0 +1,4 @@
+condition,target_delay,actual_delay,actual_loss,f1,ttd_p95,total_flows,alarmed
+N0,,0,0,0.3735,20.43,958,220
+N1,delay 50ms loss 0.1%,0.0,100.0,0.3735,17.11,958,220
+N2,delay 100ms 10ms loss 1%,0.0,100.0,0.3728,26.32,956,219
