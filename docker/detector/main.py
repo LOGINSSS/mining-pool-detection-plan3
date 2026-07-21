@@ -18,8 +18,8 @@ import os
 import time
 import signal
 import argparse
-from pathlib import Path
 import yaml
+from pathlib import Path
 import torch
 import numpy as np
 
@@ -27,8 +27,7 @@ from preprocess import packet_to_bigram, tokenize_bigram
 from flow_tracker import (FlowTable, extract_5tuple,
                            extract_payload_len, PacketPred)
 from alarm import check_alarm
-from model import DetectorModel, StudentRNN
-RNN = StudentRNN  # 兼容训练脚本 pickle 类名
+from model import DetectorModel
 from logger import DetectorLogger, compute_flow_metrics
 from stats import SystemStats
 
@@ -98,6 +97,10 @@ class Detector:
         self.alarm_strategy = cfg['alarm']['strategy']
         self.alarm_N = cfg['alarm']['N']
         self.alarm_theta = cfg['alarm']['theta']
+        mc = cfg['model'].get('mining_class') or cfg['model'].get('mining_classes', [1, 2, 3])
+        # mining_class 统一为单个 int（取第一个挖矿类，告警检查时用 max probs）
+        self.mining_class = mc if isinstance(mc, int) else mc[0]
+        self.mining_classes = mc if isinstance(mc, list) else [mc]
 
         # ---- Logger ----
         self.logger = DetectorLogger(
@@ -109,15 +112,24 @@ class Detector:
         # ---- Stats ----
         self.stats = SystemStats()
 
+        # ---- Device ----
+        self.device = torch.device("cpu")
+
+        # ---- Expose model internals for batch_buffer ----
+        self.embedding = self.model.embedding
+
         # ---- Preprocess config ----
         self.payload_max_bytes = cfg['preprocess']['payload_max_bytes']
         self.seq_length = cfg['model']['seq_length']
         self.log_interval = cfg['logging'].get('log_interval_packets', 1000)
 
+        # ---- Batch buffer (lazy init) ----
+        self._cls_token = CLS_TOKEN
+        self._batch_buffer = None
+
         # ---- State ----
         self.running = False
         self.last_cleanup = time.time()
-        self._seen_packets: dict = {}  # flow_id → last_timestamp, 用于去重
 
     def process_packet(self, raw_packet, timestamp: float) -> dict:
         """
@@ -134,27 +146,13 @@ class Detector:
             self.stats.record_dropped()
             return None
 
-        # 1.5 去重：同一流+同一毫秒内的重复包（Docker bridge 3x 捕获）
-        flow_key = f"{five_tuple[0]}:{five_tuple[1]}:{five_tuple[2]}:{five_tuple[3]}:{five_tuple[4]}"
-        ts_ms = int(timestamp * 1000)
-        seen_key = f"{flow_key}:{ts_ms}"
-        if seen_key in self._seen_packets:
-            return None
-        self._seen_packets[seen_key] = timestamp
-        # 滑动清理
-        if len(self._seen_packets) > 100000:
-            old_keys = sorted(self._seen_packets.keys())
-            for k in old_keys[:50000]:
-                del self._seen_packets[k]
-
         # 2. 流表查找/创建
         flow = self.flow_table.get_or_create(five_tuple, timestamp)
 
         # 3. 预处理: payload → bigram → token_ids
         payload_len = extract_payload_len(raw_packet)
         bigram_text = packet_to_bigram(raw_packet,
-                                        self.payload_max_bytes,
-                                        skip_eth_ip_tcp=True)
+                                        self.payload_max_bytes)
         src_ids, seg_ids = tokenize_bigram(
             bigram_text, self.tokenizer, CLS_TOKEN, self.seq_length
         )
@@ -177,15 +175,15 @@ class Detector:
 
         # 6. 告警检查
         if not flow.alarmed:
-            from alarm import get_mining_prob
             triggered = check_alarm(
                 flow,
                 self.alarm_strategy,
                 self.alarm_N,
                 self.alarm_theta,
+                self.mining_classes,  # 支持多挖矿类
             )
             if triggered:
-                conf = get_mining_prob(probs.tolist())
+                conf = max(probs[mc] for mc in self.mining_classes)
                 self.flow_table.mark_alarmed(
                     flow.flow_id,
                     len(flow.packets) - 1,
@@ -205,7 +203,7 @@ class Detector:
         }
 
     def run_live(self, interface: str):
-        """在线模式: 从网卡抓包"""
+        """在线模式: 从网卡抓包 (单包处理)"""
         from scapy.all import sniff
 
         self.running = True
@@ -221,7 +219,6 @@ class Detector:
                 raw = bytes(pkt)
                 self.process_packet(raw, timestamp)
 
-                # 定期状态输出
                 if self.stats.packets_processed % self.log_interval == 0:
                     snap = self.stats.snapshot()
                     self.logger.log_system(snap)
@@ -230,7 +227,6 @@ class Detector:
                           f"dropped={snap['packets_dropped']} "
                           f"pps={snap['processed_pps']}")
 
-                # 定期流表清理
                 if time.time() - self.last_cleanup > 60:
                     cleaned = self.flow_table.cleanup_stale(time.time())
                     self.logger.log_flows_batch(cleaned)
@@ -240,10 +236,8 @@ class Detector:
                 print(f"[Error] {e}", file=sys.stderr)
                 self.stats.record_dropped()
 
-        bpf_filter = self.config['capture'].get('filter', 'tcp or udp')
-        print("[Detector] READY", flush=True)
-        # 创建就绪标记文件（供网格脚本检测）
         Path("/app/logs/.detector_ready").touch()
+        bpf_filter = self.config['capture'].get('filter', 'tcp or udp')
         sniff(iface=interface,
               filter=bpf_filter,
               prn=packet_callback,
@@ -314,13 +308,17 @@ def main():
                         default="/app/configs/detector_config.yaml",
                         help="Path to YAML config file")
     parser.add_argument("--mode", type=str,
-                        choices=["live", "offline"],
+                        choices=["live", "live-batch", "tcpdump-batch", "offline"],
                         default="offline",
-                        help="Detection mode")
+                        help="Detection mode: live, live-batch, tcpdump-batch, offline")
     parser.add_argument("--interface", type=str, default="eth0",
-                        help="Network interface for live mode")
+                        help="Network interface for live modes")
     parser.add_argument("--pcap", type=str, default=None,
                         help="PCAP file for offline mode")
+    parser.add_argument("--batch-size", type=int, default=32,
+                        help="Batch size for live-batch mode (default: 32)")
+    parser.add_argument("--batch-timeout", type=float, default=0.1,
+                        help="Batch timeout in seconds (default: 0.1)")
     args = parser.parse_args()
 
     detector = Detector(args.config)
@@ -335,6 +333,10 @@ def main():
 
     if args.mode == "live":
         detector.run_live(args.interface)
+    elif args.mode == "live-batch":
+        detector.run_live_batch(args.interface, args.batch_size, args.batch_timeout)
+    elif args.mode == "tcpdump-batch":
+        detector.run_live_tcpdump(args.interface, args.batch_size, args.batch_timeout)
     elif args.mode == "offline":
         if not args.pcap:
             print("Error: --pcap required for offline mode", file=sys.stderr)

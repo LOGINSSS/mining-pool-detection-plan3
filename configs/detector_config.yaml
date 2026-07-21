@@ -9,7 +9,7 @@ capture:
   snapshot_length: 256
 flow:
   bidirectional: true
-  max_flows: 10000
+  max_flows: 150000
   timeout_seconds: 300
 logging:
   flow_log: /app/logs/flow_log.jsonl

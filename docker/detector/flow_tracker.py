@@ -7,7 +7,7 @@ import hashlib
 from typing import Dict, Optional, List
 from dataclasses import dataclass, field
 try:
-    from scapy.all import IP, TCP, UDP, IPv6
+    from scapy.all import IP, TCP, UDP, IPv6, Ether
     HAS_SCAPY = True
 except ImportError:
     HAS_SCAPY = False
@@ -58,11 +58,11 @@ def extract_5tuple(raw_packet) -> Optional[tuple]:
     """
     从原始包提取五元组 (src_ip, dst_ip, src_port, dst_port, proto)
 
-    修复: 当 Scapy 解析 proto≠6,17 时 (如 BTC 矿池 PCAP
-    的 proto=138/145)，直接从 IP 层 payload 读取 TCP 端口。
+    Fix: 先用 Ether() 剥掉可能的 Ethernet 头，避免 IP() 把 MAC 字节
+    误读为 IP 头（导致垃圾五元组，1 条流被拆成 N 条假流）。
 
     Args:
-        raw_packet: 原始字节串 (从 IP 层或 Ethernet 层开始均可)
+        raw_packet: 原始字节串 (可能是 Ethernet+IP 或纯 IP)
 
     Returns:
         (src_ip, dst_ip, src_port, dst_port, proto) or None
@@ -70,57 +70,47 @@ def extract_5tuple(raw_packet) -> Optional[tuple]:
     if not HAS_SCAPY:
         return _extract_5tuple_raw(raw_packet)
 
+    # 尝试多种方式获取 IP 层
+    ip_pkt = None
+    # 方式 1: 按 Ethernet 帧解析（剥掉 MAC 头，正确获取 IP）
     try:
-        pkt = IP(raw_packet)
-        proto = pkt.proto
-        src_ip = pkt.src
-        dst_ip = pkt.dst
-
-        if TCP in pkt:
-            src_port = pkt[TCP].sport
-            dst_port = pkt[TCP].dport
-        elif UDP in pkt:
-            src_port = pkt[UDP].sport
-            dst_port = pkt[UDP].dport
-        else:
-            # 非标准协议号 (如 BTC 矿池 PCAP 的 proto=138/145):
-            # Scapy 不识别为 TCP/UDP，但从 IP payload 直接读端口。
-            # IP payload 前 4 字节即 TCP/UDP 头 → 端口对。
-            src_port, dst_port, proto = _parse_ports_from_ip_payload(
-                pkt, proto
-            )
-
-        return (src_ip, dst_ip, src_port, dst_port, proto)
-    except Exception:
-        # Scapy 解析失败时也尝试 raw fallback
-        result = _extract_5tuple_raw(raw_packet)
-        if result is not None:
-            return result
-        return None
-
-
-def _parse_ports_from_ip_payload(pkt, proto: int) -> tuple:
-    """从 Scapy IP 对象的 payload 直接解析端口 (TCP/UDP 头前4字节)"""
-    try:
-        payload = bytes(pkt.payload)
-        if len(payload) >= 4:
-            src_port = int.from_bytes(payload[0:2], 'big')
-            dst_port = int.from_bytes(payload[2:4], 'big')
-            # 端口非零 + 原 proto 非标准 → 归一化为 TCP
-            if proto not in (1, 6, 17) and (src_port > 0 or dst_port > 0):
-                proto = 6
-            return src_port, dst_port, proto
+        eth = Ether(raw_packet)
+        if IP in eth:
+            ip_pkt = eth[IP]
     except Exception:
         pass
-    return 0, 0, proto
+
+    # 方式 2: 直接按 IP 解析（适用于无 Ethernet 头的裸 IP 包）
+    if ip_pkt is None:
+        try:
+            ip_pkt = IP(raw_packet)
+        except Exception:
+            pass
+
+    # 方式 3: Fallback 手动解析
+    if ip_pkt is None:
+        return _extract_5tuple_raw(raw_packet)
+
+    # 从 IP 层提取五元组
+    proto = ip_pkt.proto
+    src_ip = ip_pkt.src
+    dst_ip = ip_pkt.dst
+
+    if TCP in ip_pkt:
+        src_port = ip_pkt[TCP].sport
+        dst_port = ip_pkt[TCP].dport
+    elif UDP in ip_pkt:
+        src_port = ip_pkt[UDP].sport
+        dst_port = ip_pkt[UDP].dport
+    else:
+        src_port = 0
+        dst_port = 0
+
+    return (src_ip, dst_ip, src_port, dst_port, proto)
 
 
 def _extract_5tuple_raw(data: bytes) -> Optional[tuple]:
-    """手动解析 IPv4 五元组 (fallback)
-
-    当 IP 头 protocol 字段为非标准值 (如 BTC 矿池 PCAP 的 138/145)
-    但端口字段非零时，将 proto 归一化为 6 (TCP)。
-    """
+    """手动解析 IPv4 五元组 (fallback)"""
     if len(data) < 20:
         return None
     try:
@@ -128,7 +118,7 @@ def _extract_5tuple_raw(data: bytes) -> Optional[tuple]:
         if (version_ihl >> 4) != 4:
             return None
         ihl = (version_ihl & 0x0F) * 4
-        proto_raw = data[9]
+        proto = data[9]
         src_ip = ".".join(str(b) for b in data[12:16])
         dst_ip = ".".join(str(b) for b in data[16:20])
 
@@ -138,12 +128,6 @@ def _extract_5tuple_raw(data: bytes) -> Optional[tuple]:
         else:
             src_port = 0
             dst_port = 0
-
-        # 归一化: 端口非零但 proto 不是标准 TCP/UDP → 修正为 TCP
-        if proto_raw not in (1, 6, 17) and (src_port > 0 or dst_port > 0):
-            proto = 6  # assume TCP
-        else:
-            proto = proto_raw
 
         return (src_ip, dst_ip, src_port, dst_port, proto)
     except Exception:
@@ -173,7 +157,17 @@ def extract_payload_len(raw_packet) -> int:
     """提取 payload 长度"""
     if HAS_SCAPY:
         try:
-            pkt = IP(raw_packet)
+            # 先剥 Ethernet 头
+            pkt = Ether(raw_packet)
+            if IP in pkt:
+                pkt = pkt[IP]
+        except Exception:
+            try:
+                pkt = IP(raw_packet)
+            except Exception:
+                return len(raw_packet) - 54
+
+        try:
             if TCP in pkt:
                 return len(pkt[TCP].payload)
             elif UDP in pkt:

@@ -35,6 +35,7 @@ COPY alarm.py /app/alarm.py
 COPY model.py /app/model.py
 COPY logger.py /app/logger.py
 COPY stats.py /app/stats.py
+COPY batch_buffer.py /app/batch_buffer.py
 
 # ---- 入口 ----
 # 默认睡眠，通过 docker compose exec 手动启动检测程序

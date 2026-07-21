@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+venv/
+.pytest_cache/
+
+# Models & Data (large files)
+models/
+pcaps/
+datasets/
+logs/
+results_tables/
+
+# Docker
+docker/detector/__pycache__/
+
+# IDE
+.idea/
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Temp
+*.log
+nohup.out
