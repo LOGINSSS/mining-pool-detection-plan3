@@ -19,11 +19,9 @@ docker compose build
 # 2. 启动环境
 docker compose up -d
 
-# 3. LIVE 模式验证 (一个 PCAP)
-docker compose exec -T detector python3 /app/main.py --mode live --interface eth0 &
-sleep 10  # 等待模型加载
-docker compose exec -T replay tcpreplay --intf1=eth0 --multiplier=1.0 /pcaps/mining/miner_submit.pcap
-docker compose exec -T detector pkill -INT -f main.py
+# 3. 运行实验
+python3 scripts/run_experiment.py exp0 --pcap pcaps/mining/miner_submit.pcap
+python3 scripts/run_experiment.py exp5       # VPN 伪装实验
 ```
 
 ## 目录结构
@@ -44,90 +42,53 @@ plan3/
 │   └── logger/               # 日志收集
 ├── models/                   # 模型文件 (~9MB, git 不托管见 .gitignore)
 ├── pcaps/                    # 实验 PCAP (git 不托管)
-│   ├── mining/               # 挖矿流量 (CJ-Sniffer + 自定义 XMR)
-│   └── benign/               # 良性流量 (ISCX + VNAT)
+│   ├── mining/               # 挖矿流量 (CJ-Sniffer + 自定义 XMR, 19 文件)
+│   ├── benign/               # 良性流量 (ISCX + VNAT)
+│   └── exp5/                 # 实验五产出: VPN 加密矿流 PCAP
+├── ovpn/                     # OpenVPN 静态密钥配置 (static.key 不提交)
 ├── configs/
 │   ├── detector_config.yaml  # 检测器配置 (strategy A/N=1/θ=0.5)
-│   └── topology.md           # 网络拓扑
+│   └── manifest.csv          # PCAP 清单
 ├── scripts/
-│   ├── install.sh                # 环境安装 (docker, tcpreplay, tshark)
+│   ├── _common.py                # 公共模块: 路径/Docker/流日志/指标
+│   ├── run_experiment.py         # 统一实验入口 (exp0 ~ exp5)
+│   ├── exp0_consistency.py       # 离线 vs 在线一致性
+│   ├── exp1_prefix.py            # 前 N 包策略比较
+│   ├── exp2_mixing.py            # 混合比例实验
+│   ├── exp3_network.py           # 网络条件实验
+│   ├── exp4_stress.py            # 压力测试
+│   ├── exp5_vpn.py               # VPN 隧道伪装 (重放 + T10)
 │   ├── prep_pcaps.py             # PCAP 五元组分流 + 截断 + manifest
-│   ├── prep_exp2_pcaps.py        # 实验二前置: 混合比例 PCAP 构建 (tcprewrite + mergecap)
-│   ├── run_experiment.py         # 统一实验入口 (exp0 ~ exp4)
-│   ├── run_grid_live.py          # LIVE 网格实验 (多策略多 PCAP)
-│   ├── run_grid_v2.py            # LIVE 网格 V2 (增量写入, 断点续跑)
-│   ├── replay_mixed_200pps.py    # 混合回放脚本 (200pps)
-│   ├── docker_offline_experiment.sh  # Docker 离线实验
-│   ├── run_docker_experiment.sh  # Docker 实验启动
-│   ├── run_full_experiment.sh    # 全量实验启动
-│   └── compute_sha256.sh         # PCAP SHA-256 校验
+│   ├── prep_exp2_pcaps.py        # 实验二前置: 混合比例 PCAP 构建
+│   └── install.sh                # 环境安装 (docker, tcpreplay, tshark, openvpn)
+├── test/                     # 一次性工具
+│   └── compute_sha256.sh
 ├── logs/                     # 运行时日志
-├── results_tables/           # 结果 CSV (git 不托管)
+├── results_tables/           # 结果 CSV
+│   ├── T10_exp5_vpn_packet.csv   # VPN 包级伪装检测结果
+│   ├── T3_prefix_strategy.csv    # 策略×N 值 P/R/F1
+│   ├── T4_detection_delay.csv    # TTD/BTD
+│   ├── T5_prevalence.csv         # 混合比例
+│   └── T6_network_conditions.csv # 网络条件
 └── reference/                # 学长原始代码参考
 ```
 
-## 实验二前置：构建混合比例 PCAP
+## 实验总览
 
-实验二/三/四共用同一套混合比例回放 PCAP。运行一次即可：
+| 实验 | 脚本 | 内容 | 状态 |
+|------|------|------|:--:|
+| exp0 | `exp0_consistency.py` | 离线 vs 在线一致性验证 | ✅ |
+| exp1 | `exp1_prefix.py` | 前 N 包策略比较 | ✅ |
+| exp2 | `exp2_mixing.py` | 混合比例 (10%/1%/0.1%) | ✅ |
+| exp3 | `exp3_network.py` | 网络条件 (延迟/丢包) | ✅ |
+| exp4 | `exp4_stress.py` | 压力测试 (1k-20k pps) | ⬜ |
+| exp5 | `exp5_vpn.py` | VPN 隧道伪装 | ✅ |
+
+## 实验二前置：构建混合比例 PCAP
 
 ```bash
 python3 scripts/prep_exp2_pcaps.py
 ```
-
-### 做什么
-
-1. 读取 `pcaps/truncated/manifest.csv`，统计可用挖矿/良性流数
-2. 对 R10 (10%) / R1 (1%) / R0.1 (0.1%) 三个场景，各选目标挖矿流（默认 100 条）和对应数量的良性流
-3. **良性流不足时**，用 `tcprewrite` 循环改写现有良性 PCAP（IP 重映射），生成新流
-4. 用 `mergecap` 将每个场景合并为单一 PCAP → `pcaps/exp2/R10.pcap` 等
-
-### 种子与可复现性
-
-| 项目 | 值 | 说明 |
-|------|-----|------|
-| **种子** | `20260720` | 实验日期，写死在脚本中，不随环境变化 |
-| **改写规则** | `--srcipmap=0.0.0.0/0:10.{N}.0.0/16` | 第 N 轮改写时源 IP 映射到 `10.N.0.0/16` |
-| | `--dstipmap=0.0.0.0/0:10.{100+N}.0.0/16` | 目的 IP 映射到 `10.{100+N}.0.0/16` |
-| **文件选择** | manifest.csv 良性文件按文件名字母序 | 不随机，任何人拿同一份 manifest 结果一致 |
-
-**种子存在的意义**：项目不托管 PCAP 数据，不同机器上放置的良性 PCAP 数量和类型不同。脚本自动判断是否需要改写、改写几轮、改写哪些文件，全部规则记录在 `pcaps/exp2/manifest_exp2.csv`。任何人按 README 放置 PCAP 后运行此脚本即可复现。
-
-### 产出
-
-```
-pcaps/exp2/
-├── R10.pcap              # ~10% 挖矿混合 PCAP
-├── R1.pcap               # ~1% 挖矿混合 PCAP
-├── R0.1.pcap             # ~0.1% 挖矿混合 PCAP
-├── manifest_exp2.csv     # 各场景的流数、改写轮次、种子
-└── _rewritten/           # tcprewrite 生成的改写文件（中间产物）
-```
-
-## 实验进度
-
-| 日 | 内容 | 状态 |
-|----|------|:---:|
-| D1-D3 | 环境搭建 (S1 实例, Docker, compose, 网络) | ✅ |
-| D4-D6 | 流表 + 模型接入 + 实验0 管线一致性 | ✅ |
-| D7-D10 | **LIVE 实时重放验证** (strategy A/N=1/θ=0.5, `--multiplier=1.0`) | ✅ |
-| D11-D13 | 混合比例 (R10/R1/R0.1) | ✅ |
-| D14-D15 | 网络条件 (N1/N2, tc netem) | ✅ |
-| D16-D17 | 压力测试 (S1/S2, 1k-20k pps) | ⬜ |
-| D18-D20 | 稳定性 + 报告 | ⬜ |
-| 老师要求 | VPN 隧道鲁棒性 (tcpreplay + OpenVPN) | 🔄 |
-
-## 交付表格
-
-| 编号 | 文件 | 内容 | 状态 |
-|:---:|------|------|:--:|
-| T1 | environment.csv | 云实例环境参数 | ✅ |
-| T2 | traffic_scenarios.csv | 场景流数/包数/比例 | ✅ |
-| T3 | T3_prefix_strategy.csv | 策略×N值的 P/R/F1 | ✅ |
-| T4 | T4_detection_delay.csv | TTD/BTD 延迟 | ✅ |
-| T5 | T5_prevalence.csv | 混合比例检测结果 | ✅ |
-| T6 | T6_network_conditions.csv | 网络条件影响 | ✅ |
-| T7/T8 | — | 压力测试(未完成) | ⬜ |
-| T9 | flow_log_R*.jsonl | 逐流告警日志 | ✅ |
 
 ## 实验 0：离线/在线一致性
 
@@ -178,42 +139,76 @@ N0(无)/N1(delay 50ms, loss 0.1%)/N2(delay 100ms, loss 1%)。产出 T6。
 
 ## 实验 5：VPN 隧道伪装
 
-OpenVPN 加密隧道伪装矿流。矿流原始 `raw[46:]` 为 Stratum 明文 → 经 VPN 后变为加密随机字节。产出 `pcaps/exp5/vpn_*.pcap`。
+### 原理
+
+矿流原始 `raw[46:]` 为 Stratum 明文 → 经 OpenVPN 加密后变为随机字节流。tcpreplay + OpenVPN tunnel → 只捕获 UDP 1194 加密包 → LPD-Miner 包级检测。
+
+**假设**: VPN 加密破坏了 Stratum 协议特征，模型无法从加密字节流中识别挖矿行为。
+
+### 运行
 
 ```bash
-python3 scripts/prep_exp5_vpn.py   # 配置 VPN + 生成全部 VPN 伪装 PCAP
+python3 scripts/run_experiment.py exp5
+# 或直接: python3 scripts/exp5_vpn.py
 ```
 
-## D7-D10 验证结论
+### 流程
 
-```
-实时重放管道: tcpreplay → bridge → detector sniff → 模型推理 → 告警 ✅
+1. **VPN 配置**: 生成静态密钥 OpenVPN (server + client 在同一主机，lo 接口)
+2. **VPN 重放**: 19 个 mining PCAP → tcpreplay → tun0 → OpenVPN 加密 → tcpdump UDP 1194 → `pcaps/exp5/vpn_*.pcap`
+3. **合并**: mergecap 合并为 `vpn_mining_merged.pcap`
+4. **包级检测**: LPD-Miner 离线推理 → 读取 `packet_log.jsonl` → 统计 `predicted_class ∈ {1,2,3}` 的告警包数
 
-miner_submit (BTC):  100% 检出, 0 误报
-benign (ISCX):       0 误报
-ETC/XMR:             模型在这些协议变体上覆盖率不足 (训练数据未覆盖)
+### 结果 (T10)
 
-策略选择: A/N=1/θ=0.5 (模型输出 one-hot, 策略无差异)
-```
+| 指标 | 数值 |
+|------|------|
+| 原始矿流包总数 | 135,645 |
+| VPN 加密后包总数 | 135,703 |
+| 包长膨胀 | ~100 bytes/pkt (OpenVPN UDP+HMAC+IV 开销) |
+| 模型告警包数 | **12** |
+| **总体伪装成功率** | **99.99%** |
 
-## 关键修复记录
+19 个 PCAP 中：
+- **11 个 0 告警** (100% 伪装)：大部分 BTC/ETC/XMR PCAP
+- **8 个 1-3 告警** (≥99.97% 伪装)：部分 ETC/XMR 大包偶然匹配
+- 最差 `server_subscribe.pcap`：3/13,382 包告警 (99.98%)
 
-| 修复 | 文件 | 说明 |
-|------|------|------|
-| 预处理偏移 | `preprocess.py` | `raw[46:]` = Ethernet(14)+IP(20)+TCP(12)=46, 保留 TLS payload |
-| 五元组提取 | `flow_tracker.py` | `Ether(raw)` 剥 Ethernet 头，避免 wrpcap 输出的 IP 误读 |
-| ready 信号 | `main.py` | `.detector_ready` 标记文件，detector_up 轮询等待 |
-| wait_and_shutdown | `run_experiment.py` | 轮询 flow_log 稳定后才杀 detector，替代 sleep(5) |
-| service:detector | `compose.yaml` | replay 共享 detector 网络栈，绕过 Docker bridge 丢包 |
-| 安装脚本 | `install.sh` | 增加 openvpn easy-rsa 依赖 |
+### 结论
+
+OpenVPN 加密使 LPD-Miner 包级模型**几乎完全失效**。加密后的随机字节与 Stratum 协议特征无相关性，模型无法区分加密矿流和普通加密流量（HTTPS/VPN）。
+
+### 关键修复
+
+| 修复 | 说明 |
+|------|------|
+| 绝对路径 `secret /path/to/static.key` | OpenVPN 以 root 运行，CWD 不是 `/tmp/ovpn/` |
+| `proto udp` | server.conf 缺少时 OpenVPN 无法确定协议 |
+| `lport 0` | client 动态端口，避免与 server 抢占 UDP 1194 |
+| `modprobe tun` | TUN 内核模块开机未加载 |
+| tcpdump SIGINT | `terminate()` (SIGTERM) 杀不死 tcpdump，必须 SIGINT |
+
+## 交付表格
+
+| 编号 | 文件 | 内容 | 状态 |
+|:---:|------|------|:--:|
+| T0 | T0_consistency.csv | 离线/在线一致性 | ✅ |
+| T2 | traffic_scenarios.csv | 场景流数/包数/比例 | ✅ |
+| T3 | T3_prefix_strategy.csv | 策略×N值的 P/R/F1 | ✅ |
+| T4 | T4_detection_delay.csv | TTD/BTD 延迟 | ✅ |
+| T5 | T5_prevalence.csv | 混合比例检测结果 | ✅ |
+| T6 | T6_network_conditions.csv | 网络条件影响 | ✅ |
+| T7/T8 | — | 压力测试(未完成) | ⬜ |
+| **T10** | **T10_exp5_vpn_packet.csv** | **VPN 包级伪装检测 (135K 包, 0.01% 检出)** | ✅ |
 
 ## 已知限制
 
-1. **Docker bridge 丢包**: bridge 模式下仅 ~18% 捕获率，已改用 `service:detector`
-2. **良性误报**: 模型将部分 Facebook TLS/HTTPS 判为 XMR 挖矿（FP ~120）
-3. **R0.1 比例偏离**: 良性流 43757→实际 0.0685% 而非 0.1%
+1. **良性误报**: 模型将部分 Facebook TLS/HTTPS 判为 XMR 挖矿（FP ~120）
+2. **VPN 性能**: 当前 per-pcap VPN 启停，重放 19 个 PCAP 约 6 分钟
+3. **merged PCAP 超时**: 40 MB 合并文件离线检测超过 5 分钟限制，仅测单文件
 
 ## Git 约定
 
 - **只提交代码**, 不提交 PCAP/数据集/模型/结果 CSV/venv
 - `.gitignore` 已配置排除上述目录
+- `ovpn/static.key` 不提交（OpenVPN 密钥）
