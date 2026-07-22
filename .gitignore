@@ -6,7 +6,6 @@ venv/
 .pytest_cache/
 
 # Models & Data (large files)
-models/
 pcaps/
 datasets/
 logs/
@@ -25,5 +24,4 @@ Thumbs.db
 # Temp
 *.log
 nohup.out
-ovpn/static.key
 ovpn/*.log
