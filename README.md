@@ -13,15 +13,24 @@
 ## 快速开始
 
 ```bash
-# 1. 构建镜像
+# 1. 安装依赖
+bash scripts/install.sh
+
+# 2. 构建镜像
 docker compose build
 
-# 2. 启动环境
+# 3. 启动环境
 docker compose up -d
 
-# 3. 运行实验
+# 4. 预处理 PCAP（生成截断流 + manifest）
+python3 scripts/prep_pcaps.py
+
+# 5. 运行实验（推荐先跑 exp0 验证管线）
 python3 scripts/run_experiment.py exp0 --pcap pcaps/mining/miner_submit.pcap
-python3 scripts/run_experiment.py exp5       # VPN 伪装实验
+python3 scripts/run_experiment.py exp1 --strategies A,B,C --N-values 1,3,5
+python3 scripts/run_experiment.py exp2 --scenarios R10,R1 --pps 30
+python3 scripts/run_experiment.py exp3 --conditions N0,N1
+python3 scripts/run_experiment.py exp5
 ```
 
 ## 目录结构
@@ -35,20 +44,25 @@ plan3/
 │   │   ├── model.py          # Word2Vec + BiLSTM 模型加载
 │   │   ├── preprocess.py     # bigram 编码 (raw[46:], 匹配训练)
 │   │   ├── flow_tracker.py   # 五元组流表 (双向合并/超时清理/去重)
-│   │   ├── alarm.py          # 告警策略 A(单包)/B(多数)/C(平均), effective_N 退化
-│   │   ├── logger.py         # JSONL 日志
-│   │   └── stats.py          # 系统指标
+│   │   ├── alarm.py          # 告警策略 A/B/C
+│   │   ├── batch_buffer.py   # 批量推理缓冲
+│   │   ├── logger.py         # JSONL 日志 (packet/flow/system)
+│   │   └── stats.py          # 系统指标 (CPU/RSS/pps)
 │   ├── replay/               # PCAP 回放镜像 (tcpreplay)
-│   └── logger/               # 日志收集
-├── models/                   # 模型文件 (~9MB, git 不托管见 .gitignore)
+│   └── logger/               # 日志收集容器
+├── models/                   # 模型文件 (12 MB, git 托管)
+│   ├── custom_word2vec_16.model    # Word2Vec 词向量 (8.4 MB)
+│   ├── encryptd_vocab.txt          # 词典 (294 KB)
+│   └── student_dim_16_word2vec_16_epoch_*.bin  # BiLSTM 权重
 ├── pcaps/                    # 实验 PCAP (git 不托管)
-│   ├── mining/               # 挖矿流量 (CJ-Sniffer + 自定义 XMR, 19 文件)
+│   ├── mining/               # 挖矿流量 (CJ-Sniffer + 自定义 XMR)
 │   ├── benign/               # 良性流量 (ISCX + VNAT)
+│   ├── truncated/            # 截断单流 PCAP + manifest
 │   └── exp5/                 # 实验五产出: VPN 加密矿流 PCAP
-├── ovpn/                     # OpenVPN 静态密钥配置 (static.key 不提交)
+├── ovpn/                     # OpenVPN 静态密钥 (server/client conf + static.key)
 ├── configs/
-│   ├── detector_config.yaml  # 检测器配置 (strategy A/N=1/θ=0.5)
-│   └── manifest.csv          # PCAP 清单
+│   ├── detector_config.yaml      # 检测器配置
+│   └── experiment_config.yaml    # 实验参数
 ├── scripts/
 │   ├── _common.py                # 公共模块: 路径/Docker/流日志/指标
 │   ├── run_experiment.py         # 统一实验入口 (exp0 ~ exp5)
@@ -57,20 +71,26 @@ plan3/
 │   ├── exp2_mixing.py            # 混合比例实验
 │   ├── exp3_network.py           # 网络条件实验
 │   ├── exp4_stress.py            # 压力测试
-│   ├── exp5_vpn.py               # VPN 隧道伪装 (重放 + T10)
-│   ├── prep_pcaps.py             # PCAP 五元组分流 + 截断 + manifest
+│   ├── exp5_vpn.py               # VPN 隧道伪装 (重放 + 包级检测)
+│   ├── prep_pcaps.py             # PCAP 五元组分流 + 截断
 │   ├── prep_exp2_pcaps.py        # 实验二前置: 混合比例 PCAP 构建
-│   └── install.sh                # 环境安装 (docker, tcpreplay, tshark, openvpn)
-├── test/                     # 一次性工具
-│   └── compute_sha256.sh
+│   └── install.sh                # 环境安装
+├── tests/                    # 测试与工具
+│   ├── test_flow_tracker.py      # 流跟踪单元测试
+│   └── compute_sha256.sh         # PCAP SHA-256 校验
 ├── logs/                     # 运行时日志
-├── results_tables/           # 结果 CSV
-│   ├── T10_exp5_vpn_packet.csv   # VPN 包级伪装检测结果
-│   ├── T3_prefix_strategy.csv    # 策略×N 值 P/R/F1
-│   ├── T4_detection_delay.csv    # TTD/BTD
-│   ├── T5_prevalence.csv         # 混合比例
-│   └── T6_network_conditions.csv # 网络条件
-└── reference/                # 学长原始代码参考
+├── results_tables/           # 结果 CSV (T1-T10, git 托管)
+│   ├── T1_environment.csv         # 云实例环境参数
+│   ├── T2_traffic_scenarios.csv   # 场景流数/包数/比例
+│   ├── T3_prefix_strategy.csv     # 策略×N 值 P/R/F1
+│   ├── T4_detection_delay.csv     # TTD/BTD
+│   ├── T5_prevalence.csv          # 混合比例检测结果
+│   ├── T6_network_conditions.csv  # 网络条件影响
+│   ├── T9_flow_alarm_log.csv      # 逐流告警日志 (54K 行)
+│   └── T10_exp5_vpn_packet.csv    # VPN 包级伪装 (99.99%)
+├── reference/                # 学长原始代码参考
+├── datasets/                 # 训练数据集 (git 不托管)
+└── venv/                     # Python 虚拟环境 (git 不托管)
 ```
 
 ## 实验总览
@@ -192,14 +212,15 @@ OpenVPN 加密使 LPD-Miner 包级模型**几乎完全失效**。加密后的随
 
 | 编号 | 文件 | 内容 | 状态 |
 |:---:|------|------|:--:|
-| T0 | T0_consistency.csv | 离线/在线一致性 | ✅ |
-| T2 | traffic_scenarios.csv | 场景流数/包数/比例 | ✅ |
+| **T1** | **T1_environment.csv** | **云实例环境参数** | ✅ |
+| T2 | T2_traffic_scenarios.csv | 场景流数/包数/比例 | ✅ |
 | T3 | T3_prefix_strategy.csv | 策略×N值的 P/R/F1 | ✅ |
 | T4 | T4_detection_delay.csv | TTD/BTD 延迟 | ✅ |
 | T5 | T5_prevalence.csv | 混合比例检测结果 | ✅ |
 | T6 | T6_network_conditions.csv | 网络条件影响 | ✅ |
-| T7/T8 | — | 压力测试(未完成) | ⬜ |
-| **T10** | **T10_exp5_vpn_packet.csv** | **VPN 包级伪装检测 (135K 包, 0.01% 检出)** | ✅ |
+| **T9** | **T9_flow_alarm_log.csv** | **逐流告警日志 (R10/R1/R0.1, 54,716 行)** | ✅ |
+| **T10** | **T10_exp5_vpn_packet.csv** | **VPN 包级伪装检测 (135K 包, 99.99% 伪装)** | ✅ |
+| T7/T8 | — | 压力测试 (exp4 未完成) | ⬜ |
 
 ## 已知限制
 
@@ -209,6 +230,5 @@ OpenVPN 加密使 LPD-Miner 包级模型**几乎完全失效**。加密后的随
 
 ## Git 约定
 
-- **只提交代码**, 不提交 PCAP/数据集/模型/结果 CSV/venv
-- `.gitignore` 已配置排除上述目录
-- `ovpn/static.key` 不提交（OpenVPN 密钥）
+- **提交**: 代码、模型、结果表、OpenVPN 静态密钥
+- **不提交**: PCAP、数据集、日志、venv（`.gitignore` 已配置）
