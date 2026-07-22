@@ -25,3 +25,5 @@ Thumbs.db
 # Temp
 *.log
 nohup.out
+ovpn/static.key
+ovpn/*.log
