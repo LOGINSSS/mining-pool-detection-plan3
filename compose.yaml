@@ -1,50 +1,98 @@
+# ============================================================
+# Plan3 实验环境 Docker Compose 骨架
+# 用途: 编排 replay、detector、logger 和背景流量容器
+# 启动: docker compose up -d
+# 停止: docker compose down
+# ============================================================
+
 services:
+  # ==========================================
+  # Detector: 在线检测容器
+  # - 从 expnet 抓包 (tshark)
+  # - 运行 LPD-Miner 模型推理
+  # - 执行流级告警策略
+  # ==========================================
   detector:
     build: ./docker/detector
-    cap_add:
-    - NET_ADMIN
-    - NET_RAW
-    - SYS_NICE
-    command:
-    - sleep
-    - infinity
-    container_name: plan3-detector
-    environment:
-    - MODEL_PATH=/app/models/student_dim_16_word2vec_16_epoch_100.bin
-    - VOCAB_PATH=/app/models/encryptd_vocab.txt
-    - WORD2VEC_PATH=/app/models/custom_word2vec_16.model
-    - CONFIG_PATH=/app/configs/detector_config.yaml
     image: plan3-detector:latest
-    restart: 'no'
+    container_name: plan3-detector
+    cap_add:
+      - NET_ADMIN        # 抓包权限
+      - NET_RAW          # 原始套接字
+      - SYS_NICE         # CPU 优先级调整
     volumes:
-    - ./logs:/app/logs:rw
-    - ./configs:/app/configs:ro
-    - ./models:/app/models:ro
-    - ./results_tables:/app/results_tables:rw
-    - ./pcaps:/app/pcaps:ro
-  iperf3-server:
-    command:
-    - -s
-    container_name: plan3-iperf3
-    image: networkstatic/iperf3:latest
-    restart: 'no'
-  mosquitto:
-    container_name: plan3-mosquitto
-    image: eclipse-mosquitto:2
-    ports:
-    - 1883:1883
-    restart: 'no'
+      - ./logs:/app/logs:rw
+      - ./configs:/app/configs:ro
+      - ./models:/app/models:ro
+      - ./results_tables:/app/results_tables:rw
+      - ./pcaps:/app/pcaps:ro
+    environment:
+      - MODEL_PATH=/app/models/student_dim_16_word2vec_16_epoch_100.bin
+      - VOCAB_PATH=/app/models/encryptd_vocab.txt
+      - WORD2VEC_PATH=/app/models/custom_word2vec_16.model
+      - CONFIG_PATH=/app/configs/detector_config.yaml
+    networks:
+      expnet:
+        ipv4_address: 192.168.100.10
+    restart: "no"
+    # 默认睡眠，手动启动检测程序:
+    #   docker compose exec detector python main.py
+    command: ["sleep", "infinity"]
+
+  # ==========================================
+  # Replay: PCAP 回放容器
+  # - 使用 tcpreplay 按指定速率回放 PCAP
+  # - PCAP 文件通过 volumes 挂载只读
+  # ==========================================
   replay:
     build: ./docker/replay
-    cap_add:
-    - NET_ADMIN
-    - NET_RAW
-    command:
-    - sleep
-    - infinity
-    container_name: plan3-replay
     image: plan3-replay:latest
-    network_mode: service:detector
+    container_name: plan3-replay
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
     volumes:
-    - ./pcaps:/pcaps:ro
-    - ./scripts:/scripts:ro
+      - ./pcaps:/pcaps:ro
+      - ./scripts:/scripts:ro
+    networks:
+      expnet:
+        ipv4_address: 192.168.100.11
+    sysctls:
+      - net.ipv4.conf.all.rp_filter=0
+    command: ["sleep", "infinity"]
+
+  # ==========================================
+  # iperf3 Server: TCP 背景流量生成
+  # ==========================================
+  iperf3-server:
+    image: networkstatic/iperf3:latest
+    container_name: plan3-iperf3
+    networks:
+      - expnet
+    command: ["-s"]
+    restart: "no"
+
+  # ==========================================
+  # Mosquitto: MQTT 长连接背景流量
+  # ==========================================
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: plan3-mosquitto
+    networks:
+      - expnet
+    ports:
+      - "1883:1883"
+    restart: "no"
+
+# ==========================================
+# 实验网络
+# - bridge 模式，与外网隔离
+# - detector 固定 IP，方便抓包过滤
+# ==========================================
+networks:
+  expnet:
+    driver: bridge
+    internal: true          # 禁止 NAT，流量不出宿主机
+    ipam:
+      config:
+        - subnet: 192.168.100.0/24

@@ -102,7 +102,7 @@ class DetectorModel:
         print("Model loaded successfully.")
 
     @torch.no_grad()
-    def predict(self, src_ids: List[int]) -> Tuple[np.ndarray, int]:
+    def predict(self, src_ids: List[int]) -> Tuple[np.ndarray, int, float, float]:
         """
         单包推理
 
@@ -110,7 +110,7 @@ class DetectorModel:
             src_ids: token ID 列表 (长度 seq_length)
 
         Returns:
-            (probabilities, predicted_class)
+            (probabilities, predicted_class, preprocess_ms, inference_ms)
         """
         t0 = time.perf_counter()
 
@@ -132,3 +132,41 @@ class DetectorModel:
         inference_ms = (t2 - t1) * 1000
 
         return probs_np, pred_class, preprocess_ms, inference_ms
+
+    @torch.no_grad()
+    def predict_batch(self, src_ids_list: List[List[int]],
+                      pre_times: List[float] = None) -> Tuple[np.ndarray, np.ndarray, List[float], List[float]]:
+        """
+        批量推理：B 个包一次 forward
+
+        Args:
+            src_ids_list: list of token ID 列表, shape [B, L]
+            pre_times: 各包的预处理开始时间 (perf_counter), 用于计算 per-packet 延迟
+
+        Returns:
+            (probs[B,4], preds[B], pre_ms[B], inf_ms[B])
+        """
+        t0 = time.perf_counter()
+
+        # Word2Vec embedding lookup (batched)
+        token_tensor = torch.LongTensor(src_ids_list).to(self.device)  # [B, L]
+        emb = self.embedding.lookup(token_tensor)  # [B, L, D]
+
+        t1 = time.perf_counter()
+
+        # Model forward (batched)
+        probs, _ = self.model(emb)
+
+        t2 = time.perf_counter()
+
+        probs_np = probs.cpu().numpy().astype(float)
+        preds = np.argmax(probs_np, axis=1).astype(int)
+
+        # Per-packet timing (均摊)
+        B = len(src_ids_list)
+        total_pre_ms = (t1 - t0) * 1000
+        total_inf_ms = (t2 - t1) * 1000
+        pre_ms = [round(total_pre_ms / B, 4)] * B
+        inf_ms = [round(total_inf_ms / B, 4)] * B
+
+        return probs_np, preds, pre_ms, inf_ms

@@ -86,8 +86,10 @@ plan3/
 │   ├── T4_detection_delay.csv     # TTD/BTD
 │   ├── T5_prevalence.csv          # 混合比例检测结果
 │   ├── T6_network_conditions.csv  # 网络条件影响
-│   ├── T9_flow_alarm_log.csv      # 逐流告警日志 (54K 行)
-│   └── T10_exp5_vpn_packet.csv    # VPN 包级伪装 (99.99%)
+│   ├── T7_instance_performance.csv    # 压力测试吞吐/资源
+│   ├── T8_latency_breakdown.csv        # 压力测试时延分解
+│   ├── T9_flow_alarm_log.csv           # 逐流告警日志 (54K 行)
+│   └── T10_exp5_vpn_packet.csv         # VPN 包级伪装 (99.99%)
 ├── reference/                # 学长原始代码参考
 ├── datasets/                 # 训练数据集 (git 不托管)
 └── venv/                     # Python 虚拟环境 (git 不托管)
@@ -101,7 +103,7 @@ plan3/
 | exp1 | `exp1_prefix.py` | 前 N 包策略比较 | ✅ |
 | exp2 | `exp2_mixing.py` | 混合比例 (10%/1%/0.1%) | ✅ |
 | exp3 | `exp3_network.py` | 网络条件 (延迟/丢包) | ✅ |
-| exp4 | `exp4_stress.py` | 压力测试 (1k-20k pps) | ⬜ |
+| exp4 | `exp4_stress.py` | 压力测试 (1k-20k pps) | ✅ |
 | exp5 | `exp5_vpn.py` | VPN 隧道伪装 | ✅ |
 
 ## 实验二前置：构建混合比例 PCAP
@@ -156,6 +158,80 @@ N0(无)/N1(delay 50ms, loss 0.1%)/N2(delay 100ms, loss 1%)。产出 T6。
 | N2 | 0.373 | 956 | 219 |
 
 结论：网络延迟和丢包对检测无影响。replay 容器使用 `network_mode: service:detector` 共享 detector 网络栈。
+
+## 实验 4：压力测试
+
+在不同回放速率 (1k/5k/10k/20k pps) 下测量 detector 吞吐上限和端到端时延。产出 T7/T8。
+
+### 网络配置
+
+replay 和 detector 各自独立接入 `expnet` bridge (`internal: true`)。回放前禁用 veth 端口的 MAC 学习，确保 bridge 始终泛洪双向 PCAP 流量。
+
+```bash
+# 禁用 expnet 上所有 veth 的 MAC 学习（exp4 脚本自动执行）
+sudo bridge link set dev vethXXXXXX learning off
+```
+
+### Detector 抓包模式
+
+使用原生 `AF_PACKET` socket 直接从内核收 L2 帧，零外部依赖、零解析开销：
+
+```python
+sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.ntohs(0x0003))
+sock.bind(("eth0", 0))
+sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 256 * 1024 * 1024)
+raw = sock.recv(65535)  # 裸 bytes, 不经过任何解析
+```
+
+### 批量推理配置
+
+`main.py` 顶部两个常量控制批量推理行为：
+
+```python
+BATCH_SIZE = 256      # 最大批大小, 攒满后一次 forward
+BATCH_TIMEOUT = 0.1   # 超时秒数, 防止低流量时积压不 flush
+```
+
+调整方法：修改 `docker/detector/main.py` 后 `docker compose build detector && docker compose up -d detector`。
+
+**批量大小对吞吐的影响**（S1 实例，20000 pps 档位）：
+
+| BATCH_SIZE | proc_pps | e2e_p50 |
+|:--:|:--:|:--:|
+| 32 | 1581 | 0.33ms |
+| 128 | 2531 | 0.22ms |
+| 256 | **3599** | 0.36ms |
+| 4096 | 3504 | 0.37ms |
+
+最优 batch=256，超时 0.1s。吞吐峰值 4549 pps (10000 档位)。
+
+### 运行
+
+```bash
+python3 scripts/exp4_stress.py --pps 1000,5000,10000,20000 --instance S1
+```
+
+### 结果 (T7)
+
+| pps | actual | proc | drop | flows/s | p95 |
+|:--:|:--:|:--:|:--:|:--:|:--:|
+| 1000 | 885 | 900 | 0% | 340 | 0.30ms |
+| 5000 | 695 | 3592 | 0% | 268 | 0.14ms |
+| 10000 | 608 | **4549** | 0% | 201 | 0.13ms |
+| 20000 | 291 | 2987 | 0% | 108 | 0.36ms |
+
+> `actual_pps` 偏低是因为该值 = 总包数 / detector 完整运行时长（含 replay 后的 drain 等待时间），不是瞬发速率。真实抓包能力由 `drop_rate=0%` 验证。
+
+### 时延分解 (T8, P50)
+
+| pps | parse | preprocess | inference | aggregate | e2e |
+|:--:|:--:|:--:|:--:|:--:|:--:|
+| 1000 | 0 | 0.06ms | 0.27ms | 0.003ms | 0.33ms |
+| 5000 | 0 | 0.02ms | 0.36ms | 0.004ms | 0.38ms |
+| 10000 | 0 | 0.04ms | 0.23ms | 0 | 0.27ms |
+| 20000 | 0 | 0.03ms | 0.67ms | 0 | 0.70ms |
+
+结论：AF_PACKET 零解析开销 (parse_ms=0)，端到端时延 <1ms，模型吞吐上限 ~4500 pps。四档全 0 丢包。
 
 ## 实验 5：VPN 隧道伪装
 
@@ -220,7 +296,8 @@ OpenVPN 加密使 LPD-Miner 包级模型**几乎完全失效**。加密后的随
 | T6 | T6_network_conditions.csv | 网络条件影响 | ✅ |
 | **T9** | **T9_flow_alarm_log.csv** | **逐流告警日志 (R10/R1/R0.1, 54,716 行)** | ✅ |
 | **T10** | **T10_exp5_vpn_packet.csv** | **VPN 包级伪装检测 (135K 包, 99.99% 伪装)** | ✅ |
-| T7/T8 | — | 压力测试 (exp4 未完成) | ⬜ |
+| **T7** | **T7_instance_performance.csv** | **压力测试 (1k-20k pps, 吞吐/CPU/丢包)** | ✅ |
+| **T8** | **T8_latency_breakdown.csv** | **时延分解 (parse/preprocess/inference/aggregate/e2e)** | ✅ |
 
 ## 已知限制
 

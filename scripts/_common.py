@@ -107,14 +107,28 @@ def detector_up(strategy: str, N: int, theta: float, mode: str = "offline",
 
 
 def replay_live(pcap_list, pps=200):
-    """tcpreplay 回放 PCAP（字符串或列表均可）"""
+    """tcpreplay 回放 PCAP, 管道经 tcprewrite 改广播 MAC
+
+    链路: tcprewrite (dst MAC → ff:ff:ff:ff:ff:ff) | tcpreplay
+    广播 MAC 确保 Linux bridge 始终泛洪, 不受 MAC learning 影响。
+    零临时文件 (stdout → stdin pipe)。
+    """
     if isinstance(pcap_list, str):
         pcap_list = [pcap_list]
     t0 = time.time()
-    cmd = ["docker", "compose", "exec", "-T", "replay",
-           "tcpreplay", "--intf1=eth0", f"--pps={pps}"]
+
+    # 每个 PCAP: tcprewrite -o - | tcpreplay -
+    pipelines = []
     for p in pcap_list:
-        cmd.append(f"/pcaps/{p}")
+        rewrite = (f"tcprewrite --enet-dmac=ff:ff:ff:ff:ff:ff "
+                   f"--enet-smac=00:11:22:33:44:55 "
+                   f"-i /pcaps/{p} -o - 2>/dev/null")
+        replay = f"tcpreplay --intf1=eth0 --pps={pps} -"
+        pipelines.append(f"({rewrite} | {replay})")
+    pipe_cmd = " && ".join(pipelines)
+
+    cmd = ["docker", "compose", "exec", "-T", "replay",
+           "sh", "-c", pipe_cmd]
     result = subprocess.run(cmd, cwd=str(P), capture_output=True,
                             text=True, timeout=7200)
     elapsed = time.time() - t0
@@ -162,6 +176,7 @@ def compute_metrics(flows: List[Dict], mining_expected: int = 0) -> Dict:
         "p95_ttd": round(sorted(ttds)[int(len(ttds)*0.95)], 2) if ttds else -1,
         "mean_btd": round(sum(btds) / len(btds), 2) if btds else -1,
         "p50_btd": round(sorted(btds)[len(btds)//2], 2) if btds else -1,
+        "p95_btd": round(sorted(btds)[int(len(btds)*0.95)], 2) if btds else -1,
     }
 
 
