@@ -4,7 +4,7 @@ Plan3 Detector - 主程序
 抓包 → 预处理 → 批量推理 → 流跟踪 → 告警 → 日志
 
 用法:
-  python main.py --mode live --interface eth0    # 在线 (Scapy + batch)
+  python main.py --mode live --interface eth0    # 在线 (AF_PACKET + batch)
   python main.py --mode offline --pcap xxx.pcap  # 离线
 """
 import sys

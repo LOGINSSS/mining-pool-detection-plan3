@@ -30,6 +30,7 @@ python3 scripts/run_experiment.py exp0 --pcap pcaps/mining/miner_submit.pcap
 python3 scripts/run_experiment.py exp1 --strategies A,B,C --N-values 1,3,5
 python3 scripts/run_experiment.py exp2 --scenarios R10,R1 --pps 30
 python3 scripts/run_experiment.py exp3 --conditions N0,N1
+python3 scripts/run_experiment.py exp4 --pps 1000,5000,10000,20000 --instance S1
 python3 scripts/run_experiment.py exp5
 ```
 
@@ -157,7 +158,7 @@ N0(无)/N1(delay 50ms, loss 0.1%)/N2(delay 100ms, loss 1%)。产出 T6。
 | N1 | 0.374 | 958 | 220 |
 | N2 | 0.373 | 956 | 219 |
 
-结论：网络延迟和丢包对检测无影响。replay 容器使用 `network_mode: service:detector` 共享 detector 网络栈。
+结论：网络延迟和丢包对检测无影响。replay 和 detector 各自独立 IP 接入 `expnet` bridge，通过禁用 MAC 学习确保双向流量可达。
 
 ## 实验 4：压力测试
 
